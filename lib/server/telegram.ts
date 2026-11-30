@@ -38,10 +38,10 @@ const globalPoll = globalThis as unknown as { __eggTelegramPolls?: Registry };
 
 function registry(): Registry {
   const current = globalPoll.__eggTelegramPolls;
-  if (!current?.bots) {
-    globalPoll.__eggTelegramPolls = { boot: current?.boot ?? 0, bots: new Map() };
-  }
-  return globalPoll.__eggTelegramPolls;
+  if (current?.bots) return current;
+  const next: Registry = { boot: current?.boot ?? 0, bots: new Map() };
+  globalPoll.__eggTelegramPolls = next;
+  return next;
 }
 
 registry().boot += 1;
