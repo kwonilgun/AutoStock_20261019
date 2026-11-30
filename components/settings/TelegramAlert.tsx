@@ -112,7 +112,7 @@ export function TelegramAlert({
           />
         </label>
         <p className="text-[13px] leading-5 text-[#6b7684]">
-          BotFather에서 만든 봇의 토큰입니다. 이 계정에만 암호화해서 저장하고, 저장 뒤에는 끝 네 자리만 보여 줍니다.
+          BotFather에서 만든 봇의 토큰입니다. 다른 회원도 같은 토큰을 넣을 수 있습니다. 채팅은 회원마다 따로 연결하고, 토큰은 암호화해서 두며 저장 뒤에는 끝 네 자리만 보여 줍니다.
         </p>
         <div className="flex items-center gap-2">
           <button

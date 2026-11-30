@@ -7,8 +7,8 @@ import { cleanTelegramToken } from "@/lib/telegram-token";
 import { sendCurrentGap } from "@/lib/server/gap-alert-run";
 import { SecretBoxError } from "@/lib/server/secret-box";
 import { getCurrentUser } from "@/lib/server/session";
-import { clearTelegramBot, persistTelegramBot, readUserTelegramToken, TelegramBotTakenError } from "@/lib/server/telegram-bot";
-import { TELEGRAM_LINK_MS, ensureTelegramPoller, makeLinkCode, telegramUsername } from "@/lib/server/telegram";
+import { clearTelegramBot, persistTelegramBot, readUserTelegramToken } from "@/lib/server/telegram-bot";
+import { TELEGRAM_LINK_MS, consumeTelegramLinks, ensureTelegramPoller, makeLinkCode, telegramUsername } from "@/lib/server/telegram";
 
 async function memberId(): Promise<string | null> {
   const user = await getCurrentUser();
@@ -36,7 +36,7 @@ export async function readTelegramLink(userId: string): Promise<{
   });
   if (user?.telegramLinkCode && !user.telegramChatId && user.telegramBotCipher) {
     const token = await readUserTelegramToken(userId);
-    if (token) ensureTelegramPoller(userId, token);
+    if (token) ensureTelegramPoller(token);
   }
   const band = gapAlertBand(user?.telegramGapOver, user?.telegramGapUnder);
   return {
@@ -67,7 +67,6 @@ export async function saveTelegramBotToken(
       linked: Boolean(row?.telegramChatId),
     };
   } catch (error) {
-    if (error instanceof TelegramBotTakenError) return { ok: false, message: error.message };
     if (error instanceof SecretBoxError) return { ok: false, message: "서버에 키 암호화 설정이 없습니다." };
     const message = error instanceof Error ? error.message : "봇 토큰을 확인하지 못했습니다.";
     return { ok: false, message };
@@ -94,7 +93,7 @@ export async function startTelegramLink(): Promise<{ ok: true; url: string } | {
       where: { id: user.id },
       data: { telegramLinkCode: code, telegramLinkExpires: new Date(Date.now() + TELEGRAM_LINK_MS) },
     });
-    ensureTelegramPoller(user.id, token);
+    ensureTelegramPoller(token);
     return { ok: true, url: `https://t.me/${username}?start=${code}` };
   } catch (error) {
     const message = error instanceof Error ? error.message : "텔레그램에 연결하지 못했습니다.";
@@ -111,7 +110,7 @@ export async function refreshTelegramLink(): Promise<boolean> {
   });
   if (!row?.telegramChatId) {
     const token = await readUserTelegramToken(user.id);
-    if (token) ensureTelegramPoller(user.id, token);
+    if (token) ensureTelegramPoller(token);
   }
   return Boolean(row?.telegramChatId);
 }
@@ -121,10 +120,9 @@ export async function confirmTelegramLink(): Promise<{ ok: true; message: string
   if (!user || user.role !== "user") return { ok: false, message: "로그인한 회원만 연결할 수 있습니다." };
   const token = await readUserTelegramToken(user.id);
   if (!token) return { ok: false, message: "먼저 이 계정의 봇 토큰을 저장하세요." };
-  ensureTelegramPoller(user.id, token);
-  const { consumeTelegramLinks } = await import("@/lib/server/telegram");
+  ensureTelegramPoller(token);
   try {
-    await consumeTelegramLinks(user.id, token, 0);
+    await consumeTelegramLinks(token, 0);
   } catch (error) {
     const message = error instanceof Error ? error.message : "텔레그램 메시지를 확인하지 못했습니다.";
     return { ok: false, message };
