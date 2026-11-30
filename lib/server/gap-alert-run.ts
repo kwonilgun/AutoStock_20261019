@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { alertHits, alertSlot, formatGapAlert, gapAlertBand, type AlertSlot } from "@/lib/engine/gap-alert";
+import { alertHits, alertSlot, alertSlotKey, alertSlotKeys, alertTimes, formatGapAlert, gapAlertBand, type AlertSlot, type AlertTimes } from "@/lib/engine/gap-alert";
 import { gapBuckets, type GapBucket } from "@/lib/engine/gap";
 import { holidayTableCovers, isClosedDay, seoulClock } from "@/lib/engine/kr-holiday";
 import { pickPrefsFromRow } from "@/lib/engine/pick-prefs";
@@ -104,8 +104,6 @@ export async function sendCurrentGap(user: GapUser & { telegramChatId: string | 
 
 export async function runGapAlerts(now = new Date()): Promise<{ sent: number; line: string }> {
   if (isClosedDay(now)) return { sent: 0, line: "주말 또는 공휴일이라 보내지 않습니다." };
-  const slot = alertSlot(now);
-  if (!slot) return { sent: 0, line: "알림 시각이 아니라 보내지 않습니다." };
   const clock = seoulClock(now);
   if (!holidayTableCovers(clock.year)) {
     console.error(`[gap-alert] ${clock.year}년 공휴일표가 없습니다. 주말만 건너뜁니다.`);
@@ -120,24 +118,30 @@ export async function runGapAlerts(now = new Date()): Promise<{ sent: number; li
   let already = 0;
   let failed = 0;
   let missingToken = 0;
+  let due = 0;
   for (const user of users) {
     const chatId = user.telegramChatId;
     if (!chatId) continue;
+    const times = alertTimes(user.telegramMorning, user.telegramAfternoon);
+    const slot = alertSlot(now, times);
+    if (!slot) continue;
+    due += 1;
     const token = await readUserTelegramToken(user.id);
     if (!token) {
       missingToken += 1;
       console.error(`[gap-alert] no bot token ${user.email}`);
       continue;
     }
-    const delivery = await deliverOne(token, user, chatId, day, slot, when);
+    const delivery = await deliverOne(token, user, chatId, day, slot, times, when);
     if (delivery === "sent") sent += 1;
     if (delivery === "already") already += 1;
     if (delivery === "failed") failed += 1;
   }
+  if (due === 0) return { sent: 0, line: "알림 시각이 아니라 보내지 않습니다." };
   if (sent > 0) return { sent, line: `${sent}명에게 보냈습니다.` };
   if (failed > 0) return { sent: 0, line: `${failed}명은 계산이나 전송에 실패했습니다.` };
-  if (already > 0) return { sent: 0, line: "이번 회차는 이미 보냈습니다." };
-  if (missingToken > 0 && missingToken === users.length) return { sent: 0, line: "봇 토큰이 없어 보내지 않습니다." };
+  if (already > 0) return { sent: 0, line: "이번 회차는 이미 확인했습니다." };
+  if (missingToken > 0 && missingToken === due) return { sent: 0, line: "봇 토큰이 없어 보내지 않습니다." };
   return { sent: 0, line: "설정한 범위를 벗어난 괴리가 없어 보내지 않습니다." };
 }
 
@@ -158,12 +162,15 @@ async function deliverOne(
   chatId: string,
   day: string,
   slot: AlertSlot,
+  times: AlertTimes,
   when: string,
 ): Promise<"sent" | "quiet" | "already" | "failed"> {
-  const existing = await prisma.gapAlertLog.findUnique({
-    where: { userId_day_slot: { userId: user.id, day, slot } },
+  const slots = alertSlotKeys(slot, times);
+  const existing = await prisma.gapAlertLog.findFirst({
+    where: { userId: user.id, day, slot: { in: slots } },
   });
   if (existing) return "already";
+  const slotId = alertSlotKey(slot, times);
   let hits: ReturnType<typeof alertHits> = [];
   try {
     hits = await hitsForUser(user);
@@ -171,9 +178,12 @@ async function deliverOne(
     console.error(`[gap-alert] calc ${user.email} ${errorText(error)}`);
     return "failed";
   }
-  if (hits.length === 0) return "quiet";
+  if (hits.length === 0) {
+    await prisma.gapAlertLog.create({ data: { userId: user.id, day, slot: slotId } }).catch(() => undefined);
+    return "quiet";
+  }
   try {
-    await prisma.gapAlertLog.create({ data: { userId: user.id, day, slot } });
+    await prisma.gapAlertLog.create({ data: { userId: user.id, day, slot: slotId } });
   } catch {
     return "already";
   }
@@ -181,7 +191,7 @@ async function deliverOne(
     await sendTelegram(token, chatId, formatGapAlert(when, hits, "에그발란스 괴리", gapAlertBand(user.telegramGapOver, user.telegramGapUnder)));
     return "sent";
   } catch (error) {
-    await prisma.gapAlertLog.delete({ where: { userId_day_slot: { userId: user.id, day, slot } } }).catch(() => undefined);
+    await prisma.gapAlertLog.delete({ where: { userId_day_slot: { userId: user.id, day, slot: slotId } } }).catch(() => undefined);
     console.error(`[gap-alert] send ${user.email} ${errorText(error)}`);
     return "failed";
   }

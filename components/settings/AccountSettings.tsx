@@ -45,6 +45,8 @@ export async function AccountSettings({
           botLast4={telegram.botLast4}
           over={telegram.over}
           under={telegram.under}
+          morning={telegram.morning}
+          afternoon={telegram.afternoon}
         />
       ) : null}
 

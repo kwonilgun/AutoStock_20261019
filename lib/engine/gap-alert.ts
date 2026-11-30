@@ -7,7 +7,12 @@ export const DEFAULT_GAP_ALERT_BAND = { over: 5, under: 5 };
 
 export type GapAlertBand = { over: number; under: number };
 
-export type AlertSlot = "08" | "14";
+/** 고른 시각부터 이 분 안에 한 번 보낸다. 창이 지난 뒤에는 그 회차를 보내지 않는다. */
+export const ALERT_WINDOW_MINUTES = 30;
+export const DEFAULT_ALERT_TIMES = { morning: 8 * 60, afternoon: 14 * 60 };
+
+export type AlertTimes = { morning: number; afternoon: number };
+export type AlertSlot = "am" | "pm";
 
 export function parseGapBandInput(value: unknown): number | null {
   const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim().replace(/%/g, "") : "";
@@ -29,12 +34,68 @@ export function crossesGapAlert(gapPp: number, band: GapAlertBand = DEFAULT_GAP_
   return rounded >= band.over || rounded <= -band.under;
 }
 
-/** 오전 8시부터 9시 30분, 오후 2시부터 3시 30분. 잠들었다 깨어난 맥이 그 안에 들어오면 그 회차만 보낸다. */
-export function alertSlot(date = new Date()): AlertSlot | null {
+/** 0:00부터 23:30. 30분 창이 같은 서울 날짜 안에 끝나게 한다. "8:00"과 "08:00:00"을 받는다. */
+export function parseAlertClock(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value)) return clockInRange(value);
+  const text = typeof value === "string" ? value.trim() : "";
+  const match = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return clockInRange(hour * 60 + minute);
+}
+
+function clockInRange(minutes: number): number | null {
+  if (minutes < 0 || minutes > 24 * 60 - ALERT_WINDOW_MINUTES) return null;
+  return minutes;
+}
+
+export function formatAlertClock(minutes: number): string {
+  const safe = parseAlertClock(minutes) ?? DEFAULT_ALERT_TIMES.morning;
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+export function formatAlertClockLabel(minutes: number): string {
+  const safe = parseAlertClock(minutes) ?? DEFAULT_ALERT_TIMES.morning;
+  const hour = Math.floor(safe / 60);
+  const period = hour < 12 ? "오전" : "오후";
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${period} ${hour12}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+export function alertTimes(morning: unknown, afternoon: unknown): AlertTimes {
+  return {
+    morning: parseAlertClock(morning) ?? DEFAULT_ALERT_TIMES.morning,
+    afternoon: parseAlertClock(afternoon) ?? DEFAULT_ALERT_TIMES.afternoon,
+  };
+}
+
+/** 두 창이 겹치면 같은 시각에 두 통이 나간다. */
+export function alertTimeProblem(morning: number, afternoon: number): string | null {
+  if (afternoon < morning + ALERT_WINDOW_MINUTES) return `오후 시각은 오전 시각보다 ${ALERT_WINDOW_MINUTES}분 뒤여야 합니다.`;
+  return null;
+}
+
+/** 회차 기록. 시각이 바뀌면 같은 날이라도 다시 보낸다. */
+export function alertSlotKey(slot: AlertSlot, times: AlertTimes = DEFAULT_ALERT_TIMES): string {
+  return `${slot}:${slot === "am" ? times.morning : times.afternoon}`;
+}
+
+/** 같은 시각으로 이미 보낸 기록. 예전 8:00·14:00 기록만 그 기본 시각에 이어 붙인다. */
+export function alertSlotKeys(slot: AlertSlot, times: AlertTimes = DEFAULT_ALERT_TIMES): string[] {
+  const key = alertSlotKey(slot, times);
+  if (slot === "am" && times.morning === DEFAULT_ALERT_TIMES.morning) return [key, "am", "08"];
+  if (slot === "pm" && times.afternoon === DEFAULT_ALERT_TIMES.afternoon) return [key, "pm", "14"];
+  return [key];
+}
+
+/** 회원이 고른 시각부터 30분. 그 시각에 바로 보고, 잠들었다 깨어난 맥은 그 안에만 보낸다. */
+export function alertSlot(date = new Date(), times: AlertTimes = DEFAULT_ALERT_TIMES): AlertSlot | null {
   const clock = seoulClock(date);
   const minuteOfDay = clock.hour * 60 + clock.minute;
-  if (minuteOfDay >= 8 * 60 && minuteOfDay < 9 * 60 + 30) return "08";
-  if (minuteOfDay >= 14 * 60 && minuteOfDay < 15 * 60 + 30) return "14";
+  if (minuteOfDay >= times.morning && minuteOfDay < times.morning + ALERT_WINDOW_MINUTES) return "am";
+  if (minuteOfDay >= times.afternoon && minuteOfDay < times.afternoon + ALERT_WINDOW_MINUTES) return "pm";
   return null;
 }
 

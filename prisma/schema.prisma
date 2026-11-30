@@ -59,6 +59,10 @@ model User {
   /// 연결 버튼이 만든 일회용 코드. 텔레그램 /start 값과 맞으면 채팅을 저장한다.
   telegramLinkCode String? @unique
   telegramLinkExpires DateTime?
+  /// 오전 알림 시각. 서울 기준 자정부터 분. 기본은 8:00.
+  telegramMorning    Int @default(480)
+  /// 오후 알림 시각. 서울 기준 자정부터 분. 기본은 14:00.
+  telegramAfternoon  Int @default(840)
   /// 괴리가 이 값(%p) 이상이면 과다로 알린다.
   telegramGapOver  Float @default(5)
   /// 괴리가 이 값(%p) 이하로 내려가면 부족으로 알린다. 양수로 저장한다.
@@ -351,7 +355,7 @@ model GapAlertLog {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// 서울 기준 YYYY-MM-DD
   day       String
-  /// 08 또는 14
+  /// am 또는 pm. 예전 기록은 08, 14.
   slot      String
   createdAt DateTime @default(now())
 

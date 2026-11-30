@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { ALERT_WINDOW_MINUTES } from "@/lib/engine/gap-alert";
 import {
   confirmTelegramLink,
   deleteTelegramBotToken,
   refreshTelegramLink,
+  saveTelegramAlertTimes,
   saveTelegramBotToken,
   saveTelegramGapBand,
   sendTelegramGapNow,
@@ -15,6 +17,9 @@ import {
 const inputClass =
   "h-10 w-20 rounded-xl bg-[#f2f4f6] px-3 text-right text-[16px] font-bold text-[#191f28] outline-none ring-[#3182f6] [appearance:textfield] focus:ring-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
 
+const timeClass =
+  "h-10 rounded-xl bg-[#f2f4f6] px-3 text-[16px] font-bold text-[#191f28] outline-none ring-[#3182f6] focus:ring-2";
+
 const tokenClass =
   "h-12 w-full rounded-2xl bg-[#f2f4f6] px-4 text-[16px] font-semibold text-[#191f28] outline-none ring-[#3182f6] placeholder:font-medium placeholder:text-[#b0b8c1] focus:ring-2";
 
@@ -24,12 +29,16 @@ export function TelegramAlert({
   botLast4,
   over,
   under,
+  morning,
+  afternoon,
 }: {
   linked: boolean;
   botReady: boolean;
   botLast4: string;
   over: number;
   under: number;
+  morning: string;
+  afternoon: string;
 }) {
   const [connected, setConnected] = useState(linked);
   const [ready, setReady] = useState(botReady);
@@ -41,6 +50,10 @@ export function TelegramAlert({
   const [url, setUrl] = useState<string | null>(null);
   const [overText, setOverText] = useState(String(over));
   const [underText, setUnderText] = useState(String(under));
+  const [morningText, setMorningText] = useState(morning);
+  const [afternoonText, setAfternoonText] = useState(afternoon);
+  const [timeMessage, setTimeMessage] = useState<string | null>(null);
+  const [timeFailed, setTimeFailed] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const tokenMask = ready && last4 && tokenText.length === 0 && !tokenEditing ? `····${last4}` : "";
@@ -53,7 +66,7 @@ export function TelegramAlert({
       if (stop || !linkedNow) return;
       setConnected(true);
       setUrl(null);
-      setMessage("연결했습니다. 평일 오전 8시와 오후 2시에 설정한 범위를 벗어난 괴리만 옵니다.");
+      setMessage(`연결했습니다. 평일에 설정한 시각이 되면 바로 보내고, ${ALERT_WINDOW_MINUTES}분 안에 범위를 벗어난 괴리만 옵니다.`);
     };
     const id = window.setInterval(() => void tick(), 3000);
     return () => {
@@ -67,8 +80,9 @@ export function TelegramAlert({
       <p className="text-[13px] font-medium text-[#8b95a1]">괴리 알림</p>
       <p className="mt-1 text-[16px] font-bold text-[#191f28]">텔레그램</p>
       <p className="mt-1.5 text-[13px] leading-5 text-[#6b7684]">
-        평일 오전 8시와 오후 2시에 주식, 채권, 자산, 현금 중 아래 범위를 벗어난 묶음만 이 계정으로 보냅니다. 주말과 공휴일에는
-        쉬고, 벗어난 묶음이 없으면 메시지를 보내지 않습니다. 지금 보내기도 같은 범위만 바로 보냅니다.
+        평일에 아래 오전·오후 시각이 되면 바로, 그로부터 {ALERT_WINDOW_MINUTES}분 안에 주식, 채권, 자산, 현금 중 범위를 벗어난
+        묶음만 이 계정으로 보냅니다. 주말과 공휴일에는 쉬고, 벗어난 묶음이 없으면 메시지를 보내지 않습니다. 지금 보내기도 같은
+        범위만 바로 보냅니다.
       </p>
       <form
         className="mt-4 flex flex-col gap-2"
@@ -151,6 +165,56 @@ export function TelegramAlert({
           <p className={`text-[13px] font-medium ${tokenFailed ? "text-[#f04452]" : "text-[#3182f6]"}`}>{tokenMessage}</p>
         ) : null}
       </form>
+      <div className="mt-4 flex flex-col gap-2">
+        <label className="flex items-center justify-between gap-3">
+          <span className="text-[14px] font-semibold text-[#191f28]">오전</span>
+          <input
+            type="time"
+            step={60}
+            value={morningText}
+            onChange={(event) => setMorningText(event.target.value)}
+            className={timeClass}
+            aria-label="오전 알림 시각"
+          />
+        </label>
+        <label className="flex items-center justify-between gap-3">
+          <span className="text-[14px] font-semibold text-[#191f28]">오후</span>
+          <input
+            type="time"
+            step={60}
+            value={afternoonText}
+            onChange={(event) => setAfternoonText(event.target.value)}
+            className={timeClass}
+            aria-label="오후 알림 시각"
+          />
+        </label>
+        <p className="text-[13px] leading-5 text-[#6b7684]">
+          시각이 되면 바로 한 번 보냅니다. 노트북이 잠들어 있으면 {ALERT_WINDOW_MINUTES}분 안에 깨어날 때 그 회차를 보냅니다.
+          0:00부터 23:30까지 고를 수 있고, 오후는 오전보다 {ALERT_WINDOW_MINUTES}분 뒤여야 합니다.
+        </p>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            setTimeMessage(null);
+            setTimeFailed(false);
+            start(async () => {
+              const result = await saveTelegramAlertTimes(morningText, afternoonText);
+              setTimeFailed(!result.ok);
+              setTimeMessage(result.message);
+              if (!result.ok) return;
+              setMorningText(result.morning);
+              setAfternoonText(result.afternoon);
+            });
+          }}
+          className="inline-flex h-11 items-center self-start rounded-xl bg-[#f2f4f6] px-4 text-[15px] font-semibold text-[#191f28] disabled:opacity-50"
+        >
+          시간 저장
+        </button>
+        {timeMessage ? (
+          <p className={`text-[13px] font-medium ${timeFailed ? "text-[#f04452]" : "text-[#3182f6]"}`}>{timeMessage}</p>
+        ) : null}
+      </div>
       <div className="mt-4 flex flex-col gap-2">
         <label className="flex items-center justify-between gap-3">
           <span className="text-[14px] font-semibold text-[#191f28]">플러스</span>

@@ -2,7 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
-import { gapAlertBand, parseGapBandInput } from "@/lib/engine/gap-alert";
+import {
+  ALERT_WINDOW_MINUTES,
+  alertTimeProblem,
+  alertTimes,
+  formatAlertClock,
+  formatAlertClockLabel,
+  gapAlertBand,
+  parseAlertClock,
+  parseGapBandInput,
+} from "@/lib/engine/gap-alert";
 import { cleanTelegramToken } from "@/lib/telegram-token";
 import { sendCurrentGap } from "@/lib/server/gap-alert-run";
 import { SecretBoxError } from "@/lib/server/secret-box";
@@ -22,6 +31,8 @@ export async function readTelegramLink(userId: string): Promise<{
   botLast4: string;
   over: number;
   under: number;
+  morning: string;
+  afternoon: string;
 }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -32,6 +43,8 @@ export async function readTelegramLink(userId: string): Promise<{
       telegramBotLast4: true,
       telegramGapOver: true,
       telegramGapUnder: true,
+      telegramMorning: true,
+      telegramAfternoon: true,
     },
   });
   if (user?.telegramLinkCode && !user.telegramChatId && user.telegramBotCipher) {
@@ -39,12 +52,15 @@ export async function readTelegramLink(userId: string): Promise<{
     if (token) ensureTelegramPoller(token);
   }
   const band = gapAlertBand(user?.telegramGapOver, user?.telegramGapUnder);
+  const times = alertTimes(user?.telegramMorning, user?.telegramAfternoon);
   return {
     linked: Boolean(user?.telegramChatId),
     botReady: Boolean(user?.telegramBotCipher),
     botLast4: user?.telegramBotLast4 ?? "",
     over: band.over,
     under: band.under,
+    morning: formatAlertClock(times.morning),
+    afternoon: formatAlertClock(times.afternoon),
   };
 }
 
@@ -134,7 +150,32 @@ export async function confirmTelegramLink(): Promise<{ ok: true; message: string
   if (!row?.telegramChatId) {
     return { ok: false, message: "아직 시작 메시지가 오지 않았습니다. 텔레그램에서 시작을 누르면 연결 안내가 옵니다." };
   }
-  return { ok: true, message: "연결했습니다. 평일 오전 8시와 오후 2시에 설정한 범위를 벗어난 괴리만 옵니다." };
+  return { ok: true, message: "연결했습니다. 평일에 설정한 시각이 되면 바로 보내고, 30분 안에 범위를 벗어난 괴리만 옵니다." };
+}
+
+export async function saveTelegramAlertTimes(
+  morningText: string,
+  afternoonText: string,
+): Promise<{ ok: true; message: string; morning: string; afternoon: string } | { ok: false; message: string }> {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "user") return { ok: false, message: "로그인한 회원만 저장할 수 있습니다." };
+  const morning = parseAlertClock(morningText);
+  const afternoon = parseAlertClock(afternoonText);
+  if (morning === null || afternoon === null) {
+    return { ok: false, message: `0:00부터 ${formatAlertClock(24 * 60 - ALERT_WINDOW_MINUTES)}까지 고르세요.` };
+  }
+  const problem = alertTimeProblem(morning, afternoon);
+  if (problem) return { ok: false, message: problem };
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { telegramMorning: morning, telegramAfternoon: afternoon },
+  });
+  return {
+    ok: true,
+    message: `${formatAlertClockLabel(morning)}, ${formatAlertClockLabel(afternoon)}에 바로 보내고, ${ALERT_WINDOW_MINUTES}분 안에 한 번만 보냅니다.`,
+    morning: formatAlertClock(morning),
+    afternoon: formatAlertClock(afternoon),
+  };
 }
 
 export async function saveTelegramGapBand(

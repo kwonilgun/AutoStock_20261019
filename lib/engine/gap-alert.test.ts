@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { alertHits, alertSlot, crossesGapAlert, formatGapAlert, isBareTelegramStart, telegramStartCode } from "./gap-alert";
+import {
+  alertHits,
+  alertSlot,
+  alertSlotKey,
+  alertSlotKeys,
+  alertTimeProblem,
+  crossesGapAlert,
+  formatAlertClock,
+  formatGapAlert,
+  isBareTelegramStart,
+  parseAlertClock,
+  telegramStartCode,
+} from "./gap-alert";
 import { gapBuckets } from "./gap";
 import type { SleeveSnapshot } from "./types";
 
@@ -59,13 +71,34 @@ describe("괴리 알림", () => {
     expect(narrow).not.toContain("달러");
   });
 
-  it("서울 오전 8시와 오후 2시 앞 90분만 회차로 본다", () => {
-    expect(alertSlot(new Date("2026-11-26T23:00:00Z"))).toBe("08");
-    expect(alertSlot(new Date("2026-11-27T00:29:00Z"))).toBe("08");
-    expect(alertSlot(new Date("2026-11-27T00:30:00Z"))).toBe(null);
-    expect(alertSlot(new Date("2026-11-27T05:00:00Z"))).toBe("14");
-    expect(alertSlot(new Date("2026-11-27T06:29:00Z"))).toBe("14");
-    expect(alertSlot(new Date("2026-11-27T06:30:00Z"))).toBe(null);
+  it("기본 시각은 서울 오전 8시와 오후 2시부터 30분이다", () => {
+    expect(alertSlot(new Date("2026-11-26T23:00:00Z"))).toBe("am");
+    expect(alertSlot(new Date("2026-11-26T23:29:00Z"))).toBe("am");
+    expect(alertSlot(new Date("2026-11-26T23:30:00Z"))).toBe(null);
+    expect(alertSlot(new Date("2026-11-27T05:00:00Z"))).toBe("pm");
+    expect(alertSlot(new Date("2026-11-27T05:29:00Z"))).toBe("pm");
+    expect(alertSlot(new Date("2026-11-27T05:30:00Z"))).toBe(null);
+  });
+
+  it("회원이 고른 시각부터 30분만 그 회차로 본다", () => {
+    const times = { morning: 9 * 60 + 15, afternoon: 15 * 60 };
+    expect(parseAlertClock("09:15")).toBe(times.morning);
+    expect(parseAlertClock("23:30")).toBe(23 * 60 + 30);
+    expect(parseAlertClock("23:31")).toBeNull();
+    expect(formatAlertClock(times.morning)).toBe("09:15");
+    expect(alertTimeProblem(8 * 60, 8 * 60 + 29)).toBeTruthy();
+    expect(alertTimeProblem(8 * 60, 8 * 60 + 30)).toBeNull();
+    expect(alertTimeProblem(times.morning, times.afternoon)).toBeNull();
+    expect(alertSlot(new Date("2026-11-26T23:00:00Z"), times)).toBe(null);
+    expect(alertSlot(new Date("2026-11-27T00:15:00Z"), times)).toBe("am");
+    expect(alertSlot(new Date("2026-11-27T00:44:00Z"), times)).toBe("am");
+    expect(alertSlot(new Date("2026-11-27T00:45:00Z"), times)).toBe(null);
+    expect(alertSlot(new Date("2026-11-27T06:00:00Z"), times)).toBe("pm");
+    expect(alertSlot(new Date("2026-11-27T06:29:00Z"), times)).toBe("pm");
+    expect(alertSlot(new Date("2026-11-27T06:30:00Z"), times)).toBe(null);
+    expect(alertSlotKey("pm", times)).toBe("pm:900");
+    expect(alertSlotKeys("pm", times)).toEqual(["pm:900"]);
+    expect(alertSlotKeys("pm")).toEqual(["pm:840", "pm", "14"]);
   });
 
   it("텔레그램 시작 메시지에서 연결 코드만 꺼낸다", () => {
