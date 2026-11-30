@@ -5,7 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { buildAdjustmentBooks } from "@/lib/engine/books";
-import { classify, normalizeTicker } from "@/lib/engine/classify";
+import { classify, normalizeTicker, sleeveForSecurity } from "@/lib/engine/classify";
 import { isFundSleeve } from "@/lib/engine/config";
 import { INCOME_KINDS } from "@/lib/engine/history";
 import { emptyMessage } from "@/lib/engine/rebalance";
@@ -16,6 +16,8 @@ import { lookupName, requireQuote, searchSecurities, searchSecurity } from "@/li
 import type { SecurityMatch } from "@/lib/quotes/parse";
 import { isPlainCashTicker } from "@/lib/quotes/symbol";
 import { getCurrentUser } from "@/lib/server/session";
+import { loadTossHoldings } from "@/lib/server/toss";
+import { tossPreviewRows } from "@/lib/toss/import";
 import { getOwnedPortfolio, getView, replaceWithExample } from "@/lib/server/portfolio";
 import { forgetViews } from "@/lib/server/view-cache";
 
@@ -45,6 +47,58 @@ export async function refreshQuotesAndFx(): Promise<ActionResult> {
     await forceRefreshLiveMarks(user.id);
     refresh(user.id);
     return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** 토스 보유가 있으면 수량과 1주 평균금액을 맞춘다. 키 없음과 빈 계좌는 알리지 않고, 연결 실패만 이유를 남긴다. */
+async function syncTossHoldings(): Promise<string | null> {
+  const result = await loadTossHoldings();
+  if (result.status === "unconfigured" || result.status === "hidden") return null;
+  if (result.status === "error") return result.message;
+  if (result.items.length === 0) return null;
+
+  const portfolio = await getOwnedPortfolio();
+  const held = portfolio.holdings
+    .filter((holding) => holding.quantity > 0)
+    .map((holding) => ({
+      ticker: normalizeTicker(holding.ticker),
+      quantity: holding.quantity,
+      avgPrice: holding.avgPrice,
+    }));
+  const rows = tossPreviewRows(result.items, held).filter((row) => row.include);
+  let failed = 0;
+  for (const row of rows) {
+    const quantity = Number(row.quantity);
+    const avgPrice = Number(row.avgPrice);
+    if (!(quantity > 0) || !(avgPrice > 0)) {
+      failed += 1;
+      continue;
+    }
+    const sleeve = sleeveForSecurity(row.ticker, row.name, row.market);
+    const saved = await saveHolding({
+      ticker: row.ticker,
+      quantity,
+      currency: row.market === "US" ? "USD" : "KRW",
+      avgPrice,
+      sleeve,
+      isCoveredCall: sleeve === "US_EQUITY" ? classify(row.ticker).isCoveredCall : false,
+    });
+    if (!saved.ok) failed += 1;
+  }
+  return failed > 0 ? "토스 종목 일부를 반영하지 못했습니다." : null;
+}
+
+/** 자산 카드의 업데이트. 토스 보유를 먼저 맞추고, 이어서 시세와 환율을 다시 받는다. */
+export async function updateAssetCard(): Promise<ActionResult> {
+  try {
+    const user = await getCurrentUser();
+    if (!user || user.role === "admin") return { ok: true };
+    const notice = await syncTossHoldings();
+    await forceRefreshLiveMarks(user.id);
+    refresh(user.id);
+    return notice ? { ok: true, message: notice } : { ok: true };
   } catch (error) {
     return fail(error);
   }
@@ -260,6 +314,61 @@ function returnIncomeMoney(
     return { ok: false, message: "금액을 다시 확인해 주세요." };
   }
   return { ok: true, amount: money.amount, amountKrw: money.amountKrw };
+}
+
+const tossIncomeBatchSchema = z.object({
+  rows: z
+    .array(
+      returnIncomeSchema.extend({
+        kind: z.enum(["dividend", "interest"]),
+      }),
+    )
+    .min(1)
+    .max(3000),
+});
+
+/** 토스에서 고른 배당·이자를 한 번에 기록한다. 결제일 환율로 이미 원화인 건은 그대로 두고, 달러로 남은 건만 지금 저장된 환율로 원화에 넣는다. */
+export async function addTossIncomes(input: z.input<typeof tossIncomeBatchSchema>): Promise<ActionResult> {
+  try {
+    const parsed = tossIncomeBatchSchema.parse(input);
+    const portfolio = await getOwnedPortfolio();
+    const data: {
+      portfolioId: string;
+      date: string;
+      kind: string;
+      currency: string;
+      amount: number;
+      amountKrw: number;
+      note: string;
+    }[] = [];
+    let failed = 0;
+    let failure = "";
+    for (const row of parsed.rows) {
+      const money = returnIncomeMoney(row, portfolio.usdKrw);
+      if (!money.ok) {
+        failed += 1;
+        if (!failure) failure = money.message;
+        continue;
+      }
+      data.push({
+        portfolioId: portfolio.id,
+        date: row.date,
+        kind: row.kind,
+        currency: row.currency,
+        amount: money.amount,
+        amountKrw: money.amountKrw,
+        note: row.note ?? "",
+      });
+    }
+    if (data.length === 0) return { ok: false, message: failure || "저장하지 못했습니다." };
+    await prisma.returnIncome.createMany({ data });
+    refresh(portfolio.userId);
+    const parts = [`${data.length}개를 기록했습니다.`];
+    if (failed > 0) parts.push(`${failed}개는 저장하지 못했습니다.`);
+    return { ok: true, message: parts.join(" ") };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function addReturnIncome(input: z.input<typeof returnIncomeSchema>): Promise<ActionResult> {

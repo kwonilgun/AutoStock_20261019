@@ -16,6 +16,7 @@ import { getRecommendationSetting, saveRecommendationSetting } from "@/lib/serve
 import { hashPassword } from "@/lib/server/password";
 import { readPickClaudeAdmin, savePickClaudeSetting } from "@/lib/server/pick-llm";
 import { getCurrentUser } from "@/lib/server/session";
+import { dropTelegramRuntime } from "@/lib/server/telegram";
 import { forgetViews } from "@/lib/server/view-cache";
 
 /** 비밀번호를 잊은 사용자의 임시 비밀번호. 관리자가 사용자 화면에서 되돌린다. */
@@ -363,6 +364,7 @@ export async function adminDeleteUser(userId: string): Promise<AdminResult> {
       select: { id: true, email: true, role: true },
     });
     if (!target || target.role !== "user") return { ok: false, message: "사용자를 찾지 못했습니다." };
+    await dropTelegramRuntime(target.id);
     await prisma.user.delete({ where: { id: target.id } });
     forgetViews(target.id);
     revalidatePath("/admin/users");

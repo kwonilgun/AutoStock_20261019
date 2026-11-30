@@ -9,7 +9,8 @@ import { ensurePortfolio, toHoldingInput } from "@/lib/server/portfolio";
 import { refreshFx } from "@/lib/server/fx";
 import { getPhaseSetting } from "@/lib/server/phase-setting";
 import { refreshPrices } from "@/lib/server/prices";
-import { sendTelegram, telegramToken } from "@/lib/server/telegram";
+import { readUserTelegramToken } from "@/lib/server/telegram-bot";
+import { sendTelegram } from "@/lib/server/telegram";
 import { forgetViews } from "@/lib/server/view-cache";
 
 function errorText(error: unknown): string {
@@ -78,8 +79,8 @@ async function hitsForUser(user: GapUser) {
 export async function sendCurrentGap(user: GapUser & { telegramChatId: string | null }): Promise<
   { ok: true; message: string } | { ok: false; message: string }
 > {
-  const token = telegramToken();
-  if (!token) return { ok: false, message: "텔레그램 봇 토큰이 없습니다." };
+  const token = await readUserTelegramToken(user.id);
+  if (!token) return { ok: false, message: "설정에서 봇 토큰을 먼저 저장하세요." };
   if (!user.telegramChatId) return { ok: false, message: "텔레그램을 먼저 연결하세요." };
   let buckets: GapBucket[] = [];
   try {
@@ -109,9 +110,6 @@ export async function runGapAlerts(now = new Date()): Promise<{ sent: number; li
   if (!holidayTableCovers(clock.year)) {
     console.error(`[gap-alert] ${clock.year}년 공휴일표가 없습니다. 주말만 건너뜁니다.`);
   }
-  const token = telegramToken();
-  if (!token) return { sent: 0, line: "TELEGRAM_BOT_TOKEN이 없어 보내지 않습니다." };
-
   const users = await prisma.user.findMany({
     where: { role: "user", approved: true, telegramChatId: { not: null } },
   });
@@ -121,9 +119,16 @@ export async function runGapAlerts(now = new Date()): Promise<{ sent: number; li
   let sent = 0;
   let already = 0;
   let failed = 0;
+  let missingToken = 0;
   for (const user of users) {
     const chatId = user.telegramChatId;
     if (!chatId) continue;
+    const token = await readUserTelegramToken(user.id);
+    if (!token) {
+      missingToken += 1;
+      console.error(`[gap-alert] no bot token ${user.email}`);
+      continue;
+    }
     const delivery = await deliverOne(token, user, chatId, day, slot, when);
     if (delivery === "sent") sent += 1;
     if (delivery === "already") already += 1;
@@ -132,6 +137,7 @@ export async function runGapAlerts(now = new Date()): Promise<{ sent: number; li
   if (sent > 0) return { sent, line: `${sent}명에게 보냈습니다.` };
   if (failed > 0) return { sent: 0, line: `${failed}명은 계산이나 전송에 실패했습니다.` };
   if (already > 0) return { sent: 0, line: "이번 회차는 이미 보냈습니다." };
+  if (missingToken > 0 && missingToken === users.length) return { sent: 0, line: "봇 토큰이 없어 보내지 않습니다." };
   return { sent: 0, line: "설정한 범위를 벗어난 괴리가 없어 보내지 않습니다." };
 }
 

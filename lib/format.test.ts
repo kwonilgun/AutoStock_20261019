@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatGroupedInput, formatUsd, groupedInputCaret } from "./format";
+import { formatFixedGrouped, formatFixedNumber, formatGroupedInput, formatUsd, groupedInputCaret } from "./format";
 
 describe("formatUsd", () => {
   it("keeps dollar amounts to two decimal places", () => {
@@ -8,6 +8,16 @@ describe("formatUsd", () => {
     expect(formatUsd(100)).toBe("$100.00");
     expect(formatUsd(0.1 * 3)).toBe("$0.30");
     expect(formatUsd(-12.345)).toBe("-$12.35");
+  });
+});
+
+describe("소수 둘째 자리 금액", () => {
+  it("둘째 자리에서 반올림하고 자릿수를 맞춘다", () => {
+    expect(formatFixedNumber(150)).toBe("150.00");
+    expect(formatFixedNumber(155.345)).toBe("155.35");
+    expect(formatFixedNumber(0.1 * 3)).toBe("0.30");
+    expect(formatFixedGrouped(65000.456)).toBe("65,000.46");
+    expect(formatFixedGrouped(-12.3)).toBe("-12.30");
   });
 });
 

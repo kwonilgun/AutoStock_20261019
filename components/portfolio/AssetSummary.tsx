@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { SeoulClock } from "@/components/home/SeoulClock";
 import { formatNumber } from "@/lib/format";
-import { refreshQuotesAndFx } from "@/lib/server/actions";
+import { updateAssetCard } from "@/lib/server/actions";
 
 function won(value: number): string {
   const rounded = Math.round(value);
@@ -47,11 +47,12 @@ export function AssetSummary({
   function updateQuotes() {
     setUpdateError(null);
     startUpdate(async () => {
-      const result = await refreshQuotesAndFx();
+      const result = await updateAssetCard();
       if (!result.ok) {
         setUpdateError(result.message);
         return;
       }
+      setUpdateError(result.message ?? null);
       router.refresh();
     });
   }

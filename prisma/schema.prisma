@@ -51,6 +51,11 @@ model User {
   pickPlanWeeks Int        @default(1)
   /// 텔레그램 괴리 알림을 받을 채팅. 비어 있으면 그 회원에게는 보내지 않는다.
   telegramChatId String?
+  /// 이 회원의 봇 토큰. 평문은 저장하지 않는다.
+  telegramBotCipher String @default("")
+  telegramBotLast4  String @default("")
+  /// 같은 봇을 두 계정이 쓰지 못하게 하는 해시. 없으면 null.
+  telegramBotHash   String? @unique
   /// 연결 버튼이 만든 일회용 코드. 텔레그램 /start 값과 맞으면 채팅을 저장한다.
   telegramLinkCode String? @unique
   telegramLinkExpires DateTime?

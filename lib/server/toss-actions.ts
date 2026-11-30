@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { SecretBoxError } from "@/lib/server/secret-box";
 import { getCurrentUser } from "@/lib/server/session";
-import { forgetTossSession } from "@/lib/server/toss";
+import { forgetTossSession, loadTossHoldings, loadTossIncomes } from "@/lib/server/toss";
 import { cleanTossKey, deleteTossCredentials, saveTossCredentials, type TossKeyMask } from "@/lib/server/toss-keys";
+import type { TossCashIncome } from "@/lib/toss/income";
+import type { TossHolding } from "@/lib/toss/parse";
 
 export type TossKeyActionResult = {
   ok: boolean;
@@ -42,6 +44,44 @@ export async function saveTossKeys(clientId: string, clientSecret: string): Prom
     }
     return { ok: false, message: "키를 저장하지 못했습니다.", saved: null };
   }
+}
+
+export type TossImportFetch =
+  | { status: "ready"; items: TossHolding[] }
+  | { status: "unconfigured" }
+  | { status: "empty" }
+  | { status: "unavailable"; message: string };
+
+/** 자동 버튼을 눌렀을 때만 토스 보유를 읽는다. 키와 계좌번호는 반환하지 않는다. */
+export async function loadTossHoldingsForImport(): Promise<TossImportFetch> {
+  const result = await loadTossHoldings();
+  if (result.status === "ready") {
+    return result.items.length === 0 ? { status: "empty" } : { status: "ready", items: result.items };
+  }
+  if (result.status === "unconfigured") return { status: "unconfigured" };
+  if (result.status === "hidden") {
+    return { status: "unavailable", message: "토스에서 가져올 수 없습니다. 직접 입력해 주세요." };
+  }
+  return { status: "unavailable", message: result.message };
+}
+
+export type TossIncomeFetch =
+  | { status: "ready"; items: TossCashIncome[]; truncated: boolean }
+  | { status: "unconfigured" }
+  | { status: "empty" }
+  | { status: "unavailable"; message: string };
+
+/** 수익 자동 버튼을 눌렀을 때만 토스 배당과 이자를 읽는다. 키와 계좌번호는 반환하지 않는다. */
+export async function loadTossIncomesForImport(): Promise<TossIncomeFetch> {
+  const result = await loadTossIncomes();
+  if (result.status === "ready") {
+    return result.items.length === 0 ? { status: "empty" } : { status: "ready", items: result.items, truncated: result.truncated };
+  }
+  if (result.status === "unconfigured") return { status: "unconfigured" };
+  if (result.status === "hidden") {
+    return { status: "unavailable", message: "토스에서 가져올 수 없습니다. 직접 입력해 주세요." };
+  }
+  return { status: "unavailable", message: result.message };
 }
 
 export async function deleteTossKeys(): Promise<TossKeyActionResult> {

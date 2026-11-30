@@ -3,7 +3,9 @@
 import { useEffect, useState, useTransition } from "react";
 import {
   confirmTelegramLink,
+  deleteTelegramBotToken,
   refreshTelegramLink,
+  saveTelegramBotToken,
   saveTelegramGapBand,
   sendTelegramGapNow,
   startTelegramLink,
@@ -13,23 +15,35 @@ import {
 const inputClass =
   "h-10 w-20 rounded-xl bg-[#f2f4f6] px-3 text-right text-[16px] font-bold text-[#191f28] outline-none ring-[#3182f6] [appearance:textfield] focus:ring-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
 
+const tokenClass =
+  "h-12 w-full rounded-2xl bg-[#f2f4f6] px-4 text-[16px] font-semibold text-[#191f28] outline-none ring-[#3182f6] placeholder:font-medium placeholder:text-[#b0b8c1] focus:ring-2";
+
 export function TelegramAlert({
   linked,
   botReady,
+  botLast4,
   over,
   under,
 }: {
   linked: boolean;
   botReady: boolean;
+  botLast4: string;
   over: number;
   under: number;
 }) {
   const [connected, setConnected] = useState(linked);
+  const [ready, setReady] = useState(botReady);
+  const [last4, setLast4] = useState(botLast4);
+  const [tokenText, setTokenText] = useState("");
+  const [tokenEditing, setTokenEditing] = useState(false);
+  const [tokenMessage, setTokenMessage] = useState<string | null>(null);
+  const [tokenFailed, setTokenFailed] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [overText, setOverText] = useState(String(over));
   const [underText, setUnderText] = useState(String(under));
   const [message, setMessage] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const tokenMask = ready && last4 && tokenText.length === 0 && !tokenEditing ? `····${last4}` : "";
 
   useEffect(() => {
     if (!url || connected) return;
@@ -56,6 +70,87 @@ export function TelegramAlert({
         평일 오전 8시와 오후 2시에 주식, 채권, 자산, 현금 중 아래 범위를 벗어난 묶음만 이 계정으로 보냅니다. 주말과 공휴일에는
         쉬고, 벗어난 묶음이 없으면 메시지를 보내지 않습니다. 지금 보내기도 같은 범위만 바로 보냅니다.
       </p>
+      <form
+        className="mt-4 flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setTokenMessage(null);
+          setTokenFailed(false);
+          start(async () => {
+            if (ready && !tokenText.trim()) {
+              setTokenMessage("저장된 토큰입니다. 바꾸려면 칸을 눌러 새 토큰을 입력해 주세요.");
+              return;
+            }
+            const result = await saveTelegramBotToken(tokenText);
+            setTokenFailed(!result.ok);
+            setTokenMessage(result.message);
+            if (!result.ok) return;
+            setReady(true);
+            setLast4(result.last4);
+            setTokenText("");
+            setTokenEditing(false);
+            setConnected(result.linked);
+            if (!result.linked) setUrl(null);
+          });
+        }}
+      >
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-semibold text-[#4e5968]">봇 토큰</span>
+          <input
+            name="botToken"
+            type={tokenMask ? "text" : "password"}
+            autoComplete="off"
+            spellCheck={false}
+            readOnly={Boolean(tokenMask)}
+            value={tokenMask || tokenText}
+            placeholder="123456789:AAH..."
+            onFocus={() => setTokenEditing(true)}
+            onBlur={() => setTokenEditing(false)}
+            onChange={(event) => setTokenText(event.target.value)}
+            className={tokenClass}
+            aria-label="봇 토큰"
+          />
+        </label>
+        <p className="text-[13px] leading-5 text-[#6b7684]">
+          BotFather에서 만든 봇의 토큰입니다. 이 계정에만 암호화해서 저장하고, 저장 뒤에는 끝 네 자리만 보여 줍니다.
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            disabled={pending}
+            className="inline-flex h-11 items-center rounded-xl bg-[#3182f6] px-4 text-[15px] font-semibold text-white disabled:opacity-50"
+          >
+            토큰 저장
+          </button>
+          {ready ? (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setTokenMessage(null);
+                setTokenFailed(false);
+                start(async () => {
+                  const result = await deleteTelegramBotToken();
+                  setTokenFailed(!result.ok);
+                  setTokenMessage(result.message);
+                  if (!result.ok) return;
+                  setReady(false);
+                  setLast4("");
+                  setTokenText("");
+                  setConnected(false);
+                  setUrl(null);
+                });
+              }}
+              className="inline-flex h-11 items-center rounded-xl bg-[#f2f4f6] px-4 text-[15px] font-semibold text-[#f04452] disabled:opacity-50"
+            >
+              토큰 삭제
+            </button>
+          ) : null}
+        </div>
+        {tokenMessage ? (
+          <p className={`text-[13px] font-medium ${tokenFailed ? "text-[#f04452]" : "text-[#3182f6]"}`}>{tokenMessage}</p>
+        ) : null}
+      </form>
       <div className="mt-4 flex flex-col gap-2">
         <label className="flex items-center justify-between gap-3">
           <span className="text-[14px] font-semibold text-[#191f28]">플러스</span>
@@ -122,10 +217,8 @@ export function TelegramAlert({
         >
           지금 보내기
         </button>
-        {!botReady ? (
-          <p className="text-[13px] leading-5 text-[#6b7684]">
-            .env에 TELEGRAM_BOT_TOKEN을 넣고 서버를 다시 시작하세요. 토큰은 BotFather에서 봇을 만들면 나옵니다.
-          </p>
+        {!ready ? (
+          <p className="text-[13px] leading-5 text-[#6b7684]">봇 토큰을 저장하면 이 계정으로 연결할 수 있습니다.</p>
         ) : null}
         {connected ? (
           <button
@@ -148,7 +241,7 @@ export function TelegramAlert({
           </button>
         ) : null}
       </div>
-      {botReady && !connected ? (
+      {ready && !connected ? (
         <div className="mt-3 flex flex-col items-start gap-2">
           {url ? (
             <a

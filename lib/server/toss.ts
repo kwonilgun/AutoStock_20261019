@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/server/session";
 import { readTossCredentials } from "@/lib/server/toss-keys";
+import { bondMaturityIncomes, parseTossIncomePage, tossIncomePath, uniqueTossIncomes, type TossCashIncome } from "@/lib/toss/income";
 import { parseTossAccountSeq, parseTossHoldings, type TossHolding } from "@/lib/toss/parse";
 
 const BASE_URL = "https://openapi.tossinvest.com";
@@ -9,6 +10,14 @@ export type TossHoldingsResult =
   | { status: "unconfigured" }
   | { status: "hidden" }
   | { status: "error"; message: string };
+
+export type TossIncomesResult =
+  | { status: "ready"; items: TossCashIncome[]; truncated: boolean }
+  | { status: "unconfigured" }
+  | { status: "hidden" }
+  | { status: "error"; message: string };
+
+const INCOME_PAGE_CAP = 30;
 
 class TossHttpError extends Error {
   constructor(
@@ -35,18 +44,23 @@ function errorCode(body: unknown): string {
   return typeof code === "string" ? code : "";
 }
 
-function messageFor(error: unknown): string {
+function messageFor(error: unknown, topic: "holdings" | "income" = "holdings"): string {
+  const failed = topic === "income" ? "토스증권 배당과 이자를 가져오지 못했습니다." : "토스증권 보유 종목을 가져오지 못했습니다.";
+  const unread = topic === "income" ? "토스증권 배당과 이자를 읽지 못했습니다." : "토스증권 보유 종목을 읽지 못했습니다.";
   if (error instanceof TossHttpError) {
     if (error.status === 401 || error.code === "invalid_client") return "토스증권 API 키를 확인해 주세요.";
     if (error.status === 403) return "이 서버 IP가 토스증권 허용 목록에 없습니다.";
     if (error.status === 429) return "토스증권 호출 한도에 걸렸습니다. 잠시 후 다시 열어 주세요.";
-    return "토스증권 보유 종목을 가져오지 못했습니다.";
+    return failed;
   }
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return "토스증권 응답이 지연되었습니다.";
   }
-  if (error instanceof Error && error.message === "보유 응답 형식이 아닙니다.") {
-    return "토스증권 보유 종목을 읽지 못했습니다.";
+  if (
+    error instanceof Error &&
+    (error.message === "보유 응답 형식이 아닙니다." || error.message === "거래 응답 형식이 아닙니다.")
+  ) {
+    return unread;
   }
   return "토스증권에 연결하지 못했습니다.";
 }
@@ -99,6 +113,49 @@ async function openSession(userId: string, keys: { clientId: string; clientSecre
   return session;
 }
 
+async function readIncomePages(session: Session): Promise<{ items: TossCashIncome[]; truncated: boolean }> {
+  const dividends = await readIncomeType(session, "DIVIDEND,INTEREST");
+  const deposits = await readIncomeType(session, "DEPOSIT");
+  const buys = await readIncomeType(session, "BUY");
+  const matured = await readIncomeType(session, "SECURITIES_TRANSFER_OUT");
+  const gains = bondMaturityIncomes([...deposits.rows, ...buys.rows, ...matured.rows]);
+  const items = uniqueTossIncomes([...dividends.items, ...deposits.items, ...gains]).sort((left, right) =>
+    right.date.localeCompare(left.date),
+  );
+  return { items, truncated: dividends.truncated || deposits.truncated || buys.truncated || matured.truncated };
+}
+
+/** 국내 주식 배당은 DIVIDEND가 아니라 종목 입금(DEPOSIT)으로 오는 경우가 있다. 채권 만기 차익은 입금·매수·출고를 맞춰 계산한다. */
+async function readIncomeType(
+  session: Session,
+  transactionTypes: string,
+): Promise<{ items: TossCashIncome[]; rows: unknown[]; truncated: boolean }> {
+  const collected: TossCashIncome[] = [];
+  const rows: unknown[] = [];
+  let cursor: string | null = null;
+  let truncated = false;
+  for (let page = 0; page < INCOME_PAGE_CAP; page += 1) {
+    const payload = await tossFetch(tossIncomePath(cursor, transactionTypes), {
+      headers: {
+        Authorization: `Bearer ${session.token}`,
+        Accept: "application/json",
+        "X-Tossinvest-Account": String(session.accountSeq),
+      },
+    });
+    const parsed = parseTossIncomePage(payload);
+    const transactions = payload && typeof payload === "object" ? (payload as { result?: { transactions?: unknown } }).result?.transactions : null;
+    if (Array.isArray(transactions)) rows.push(...transactions);
+    collected.push(...parsed.items);
+    if (!parsed.hasNext) break;
+    if (!parsed.nextCursor || parsed.nextCursor === cursor || page === INCOME_PAGE_CAP - 1) {
+      truncated = true;
+      break;
+    }
+    cursor = parsed.nextCursor;
+  }
+  return { items: collected, rows, truncated };
+}
+
 async function readHoldings(session: Session): Promise<TossHolding[]> {
   const payload = await tossFetch("/api/v1/holdings", {
     headers: {
@@ -135,5 +192,33 @@ export async function loadTossHoldings(): Promise<TossHoldingsResult> {
       return { status: "error", message: "토스증권 API 키를 확인해 주세요." };
     }
     return { status: "error", message: messageFor(error) };
+  }
+}
+
+/** 로그인한 회원의 키로 배당과 이자 실수령을 읽는다. 키와 계좌번호는 반환하지 않는다. */
+export async function loadTossIncomes(): Promise<TossIncomesResult> {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "user") return { status: "hidden" };
+  const keys = await readTossCredentials(user.id);
+  if (keys === "corrupt") return { status: "error", message: "저장된 토스 키를 읽지 못했습니다. 설정에서 다시 저장해 주세요." };
+  if (!keys) return { status: "unconfigured" };
+  try {
+    let session = await openSession(user.id, keys);
+    try {
+      return { status: "ready", ...(await readIncomePages(session)) };
+    } catch (error) {
+      if (!(error instanceof TossHttpError) || error.status !== 401) throw error;
+      forgetTossSession(user.id);
+      session = await openSession(user.id, keys);
+      return { status: "ready", ...(await readIncomePages(session)) };
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === "account") {
+      return { status: "error", message: "종합매매 계좌를 찾지 못했습니다." };
+    }
+    if (error instanceof Error && error.message === "token") {
+      return { status: "error", message: "토스증권 API 키를 확인해 주세요." };
+    }
+    return { status: "error", message: messageFor(error, "income") };
   }
 }

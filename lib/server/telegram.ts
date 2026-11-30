@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { isBareTelegramStart, telegramStartCode } from "@/lib/engine/gap-alert";
+import { cleanTelegramToken } from "@/lib/telegram-token";
 
 const LINKED_TEXT = [
   "에그발란스 알림을 연결했습니다.",
@@ -7,31 +8,41 @@ const LINKED_TEXT = [
   "주말과 공휴일에는 쉬고, 벗어난 묶음이 없으면 메시지를 보내지 않습니다.",
 ].join("\n");
 
+const UNLINKED_TEXT = "설정에서 텔레그램 연결을 누른 뒤, 여기로 돌아와 시작을 다시 눌러 주세요.";
+
+export const TELEGRAM_LINK_MS = 24 * 60 * 60 * 1000;
 const POLL_MS = 30 * 60 * 1000;
 
 type TelegramChat = { id: number; type?: string };
 type TelegramUpdate = {
   update_id: number;
-  message?: { text?: string; chat?: TelegramChat };
+  message?: { text?: string; date?: number; chat?: TelegramChat };
 };
 
-type PollState = { running: boolean; gen: number; chain: Promise<void> };
+type UserPoll = { running: boolean; gen: number; token: string; chain: Promise<void> };
+type Registry = { boot: number; users: Map<string, UserPoll> };
 
-const pollState = globalThis as unknown as { __eggTelegramPoll?: PollState };
+const globalPoll = globalThis as unknown as { __eggTelegramPolls?: Registry };
 
-function poll(): PollState {
-  if (!pollState.__eggTelegramPoll) {
-    pollState.__eggTelegramPoll = { running: false, gen: 0, chain: Promise.resolve() };
+function registry(): Registry {
+  if (!globalPoll.__eggTelegramPolls) {
+    globalPoll.__eggTelegramPolls = { boot: 0, users: new Map() };
   }
-  return pollState.__eggTelegramPoll;
+  return globalPoll.__eggTelegramPolls;
 }
 
-const pollGen = ++poll().gen;
-poll().running = false;
+registry().boot += 1;
+const bootGen = registry().boot;
+for (const state of registry().users.values()) state.running = false;
 
-export function telegramToken(): string | null {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  return token ? token : null;
+function userPoll(userId: string): UserPoll {
+  const users = registry().users;
+  let state = users.get(userId);
+  if (!state) {
+    state = { running: false, gen: 0, token: "", chain: Promise.resolve() };
+    users.set(userId, state);
+  }
+  return state;
 }
 
 async function telegramCall<T>(token: string, method: string, body: Record<string, unknown>): Promise<T> {
@@ -68,44 +79,36 @@ export function makeLinkCode(): string {
   return [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
 }
 
-const UNLINKED_TEXT = "설정에서 텔레그램 연결을 누른 뒤, 여기로 돌아와 시작을 다시 눌러 주세요.";
-
-async function waitingLinkUsers() {
-  return prisma.user.findMany({
-    where: { telegramLinkCode: { not: null } },
-  });
+/** 계정 삭제나 토큰 교체 때 폴러와 업데이트 커서를 치운다. */
+export async function dropTelegramRuntime(userId: string): Promise<void> {
+  retireTelegramPoller(userId);
+  await prisma.telegramCursor.deleteMany({ where: { id: userId } });
 }
 
-async function userForStart(text: string) {
-  const code = telegramStartCode(text);
-  if (code) {
-    const matched = await prisma.user.findFirst({
-      where: { telegramLinkCode: code },
-    });
-    if (matched) return matched;
-  }
-  if (!isBareTelegramStart(text) && !code) return null;
-  const waiting = await waitingLinkUsers();
-  return waiting.length === 1 ? waiting[0] : null;
+function retireTelegramPoller(userId: string): void {
+  const state = registry().users.get(userId);
+  if (!state) return;
+  state.gen += 1;
+  state.running = false;
+  state.token = "";
 }
 
-let consumeChain = poll().chain;
-
-/** 쌓인 시작 메시지를 회원 코드와 맞추고, 맞은 채팅에 연결 안내를 보낸다. */
-export function consumeTelegramLinks(token: string, timeout = 0): Promise<void> {
-  const job = consumeChain.then(() => readTelegramLinks(token, timeout));
-  consumeChain = job.catch(() => undefined);
-  poll().chain = consumeChain;
+/** 이 회원의 봇에 쌓인 시작 메시지를 코드와 맞춘다. */
+export function consumeTelegramLinks(userId: string, token: string, timeout = 0): Promise<void> {
+  const state = userPoll(userId);
+  const job = state.chain.then(() => readTelegramLinks(userId, token, timeout));
+  state.chain = job.catch(() => undefined);
   return job;
 }
 
-async function readTelegramLinks(token: string, timeout: number): Promise<void> {
+async function readTelegramLinks(userId: string, token: string, timeout: number): Promise<void> {
   const cursor = await prisma.telegramCursor.upsert({
-    where: { id: "global" },
-    create: { id: "global", updateId: 0 },
+    where: { id: userId },
+    create: { id: userId, updateId: 0 },
     update: {},
   });
   let offset = cursor.updateId;
+  let latest: { chatId: string; text: string; date: number } | null = null;
   for (let page = 0; page < 5; page += 1) {
     const updates = await telegramCall<TelegramUpdate[]>(token, "getUpdates", {
       offset,
@@ -114,62 +117,73 @@ async function readTelegramLinks(token: string, timeout: number): Promise<void> 
       allowed_updates: ["message"],
     });
     if (updates.length === 0) break;
-    const linkedChats = new Set<string>();
     for (const update of updates) {
       if (update.update_id >= offset) offset = update.update_id + 1;
       const chat = update.message?.chat;
       const text = update.message?.text ?? "";
-      if (!chat || chat.type !== "private") continue;
+      const date = update.message?.date;
+      if (!chat || chat.type !== "private" || typeof date !== "number") continue;
       if (!isBareTelegramStart(text) && !telegramStartCode(text)) continue;
-      const chatId = String(chat.id);
-      if (linkedChats.has(chatId)) continue;
-      const already = await prisma.user.findFirst({ where: { telegramChatId: chatId }, select: { id: true } });
-      if (already) {
-        linkedChats.add(chatId);
-        continue;
-      }
-      const user = await userForStart(text);
-      if (!user) {
-        console.log("[telegram] start did not match a waiting account");
-        await sendTelegram(token, chatId, UNLINKED_TEXT);
-        continue;
-      }
-      await sendTelegram(token, chatId, LINKED_TEXT);
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { telegramChatId: chatId, telegramLinkCode: null, telegramLinkExpires: null },
-      });
-      linkedChats.add(chatId);
-      console.log(`[telegram] linked ${user.email}`);
+      latest = { chatId: String(chat.id), text, date };
     }
-    await prisma.telegramCursor.update({ where: { id: "global" }, data: { updateId: offset } });
+    await prisma.telegramCursor.update({ where: { id: userId }, data: { updateId: offset } });
     if (updates.length < 100) break;
   }
+  if (latest) await applyStart(userId, token, latest);
 }
 
-/** 연결 코드가 있는 동안 시작 메시지를 기다렸다가 안내 글을 보낸다. */
-export function ensureTelegramPoller(): void {
-  const token = telegramToken();
-  const state = poll();
-  if (!token || state.running) return;
+async function applyStart(
+  userId: string,
+  token: string,
+  start: { chatId: string; text: string; date: number },
+): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || user.telegramChatId || !user.telegramLinkCode || !user.telegramLinkExpires) return;
+  const startedAt = user.telegramLinkExpires.getTime() - TELEGRAM_LINK_MS;
+  if (start.date * 1000 < startedAt - 5000) return;
+  const code = telegramStartCode(start.text);
+  if (code !== user.telegramLinkCode) {
+    await sendTelegram(token, start.chatId, UNLINKED_TEXT);
+    return;
+  }
+  await sendTelegram(token, start.chatId, LINKED_TEXT);
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { telegramChatId: start.chatId, telegramLinkCode: null, telegramLinkExpires: null },
+  });
+  console.log(`[telegram] linked ${user.email}`);
+}
+
+/** 이 회원이 연결을 기다리는 동안 그 봇의 시작 메시지를 본다. */
+export function ensureTelegramPoller(userId: string, token: string): void {
+  const clean = cleanTelegramToken(token);
+  if (!clean) return;
+  const state = userPoll(userId);
+  if (state.running && state.token === clean) return;
+  state.gen += 1;
+  state.token = clean;
   state.running = true;
-  const gen = pollGen;
-  void watchTelegramLinks(token, gen).finally(() => {
-    if (poll().gen === gen) poll().running = false;
+  const gen = state.gen;
+  void watchTelegramLinks(userId, clean, gen).finally(() => {
+    const current = userPoll(userId);
+    if (current.gen === gen) current.running = false;
   });
 }
 
-async function watchTelegramLinks(token: string, gen: number): Promise<void> {
+async function watchTelegramLinks(userId: string, token: string, gen: number): Promise<void> {
   await telegramCall(token, "deleteWebhook", { drop_pending_updates: false }).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : "unknown";
     console.error(`[telegram] webhook clear failed ${message}`);
   });
   const deadline = Date.now() + POLL_MS;
-  while (Date.now() < deadline && poll().gen === gen) {
-    const pending = await waitingLinkUsers();
-    if (pending.length === 0 || poll().gen !== gen) return;
+  while (Date.now() < deadline && registry().boot === bootGen && userPoll(userId).gen === gen) {
+    const pending = await prisma.user.findFirst({
+      where: { id: userId, telegramLinkCode: { not: null }, telegramChatId: null },
+      select: { id: true },
+    });
+    if (!pending || registry().boot !== bootGen || userPoll(userId).gen !== gen) return;
     try {
-      await consumeTelegramLinks(token, 20);
+      await consumeTelegramLinks(userId, token, 20);
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown";
       console.error(`[telegram] poll ${message}`);
@@ -177,3 +191,4 @@ async function watchTelegramLinks(token: string, gen: number): Promise<void> {
     }
   }
 }
+

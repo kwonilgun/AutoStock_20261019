@@ -39,7 +39,13 @@ export async function AccountSettings({
       </section>
 
       {telegram ? (
-        <TelegramAlert linked={telegram.linked} botReady={telegram.botReady} over={telegram.over} under={telegram.under} />
+        <TelegramAlert
+          linked={telegram.linked}
+          botReady={telegram.botReady}
+          botLast4={telegram.botLast4}
+          over={telegram.over}
+          under={telegram.under}
+        />
       ) : null}
 
       {user?.role === "user" ? <TossKeyForm saved={toss} /> : null}

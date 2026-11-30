@@ -39,6 +39,25 @@ export function groupedInputCaret(before: string, caret: number, after: string):
   return after.length;
 }
 
+/** 소수 둘째 자리까지 반올림한 금액. 입력칸에는 쉼표 없이 쓴다. */
+export function formatFixedNumber(value: number, digits = 2): string {
+  const negative = value < 0;
+  const factor = 10 ** digits;
+  const scaled = Math.round(Math.abs(value) * factor);
+  const whole = Math.floor(scaled / factor);
+  const fraction = String(scaled % factor).padStart(digits, "0");
+  return `${negative ? "-" : ""}${whole}.${fraction}`;
+}
+
+/** 소수 둘째 자리까지 반올림하고 정수 부분에 쉼표를 붙인다. */
+export function formatFixedGrouped(value: number, digits = 2): string {
+  const plain = formatFixedNumber(value, digits);
+  const negative = plain.startsWith("-");
+  const [whole, fraction] = plain.slice(negative ? 1 : 0).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${grouped}.${fraction}`;
+}
+
 export function formatUsd(value: number): string {
   const negative = value < 0;
   const cents = Math.round(Math.abs(value) * 100);

@@ -19,6 +19,7 @@ import type { Currency } from "@/lib/engine/types";
 import { incomeMoney } from "@/lib/engine/value";
 import { formatGroupedInput, formatNumber, formatUsd, groupedInputCaret } from "@/lib/format";
 import { AutoIncome } from "@/components/performance/AutoIncome";
+import { TossIncome } from "@/components/performance/TossIncome";
 import { addReturnIncome, deleteReturnIncome, updateReturnIncome } from "@/lib/server/actions";
 
 export type ReturnIncomeItem = IncomeLine;
@@ -156,6 +157,7 @@ export function ReturnIncomeForm({
   const [formMessage, setFormMessage] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const formOpen = formMode !== null;
   const lifetime = useMemo(() => allIncomeTotals(incomes, usdKrw), [incomes, usdKrw]);
@@ -299,7 +301,7 @@ export function ReturnIncomeForm({
         </div>
       </div>
       <p className="mt-1 text-[13px] leading-5 text-[#8b95a1]">
-        받은 날을 기준으로 일별·월별·년도별 합을 봅니다. 발생한 날짜의 수익률에 더합니다. 판매 수익은 판 금액이 아니라 번 금액이며, 손실이면 −를 붙입니다.
+        받은 날을 기준으로 일별·월별·년도별 합을 봅니다. 발생한 날짜의 수익률에 더합니다. 자동은 토스에서 국내·미국 배당과 이자, 국채 만기 차익을 가져오고, 달러는 결제일 환율로 원화로 바꿉니다. 판매 수익은 추가에서 번 금액을 넣으며, 손실이면 −를 붙입니다.
       </p>
 
       <div className="mt-4 grid grid-cols-3 rounded-2xl bg-[#f2f4f6] p-1" role="tablist" aria-label="수익 기간">
@@ -466,7 +468,7 @@ export function ReturnIncomeForm({
         </ul>
       )}
 
-      <AutoIncome
+      <TossIncome
         open={autoOpen}
         existing={incomes.map((income) => ({
           date: income.date,
@@ -476,9 +478,35 @@ export function ReturnIncomeForm({
           note: income.note,
         }))}
         onClose={() => setAutoOpen(false)}
-        onSaved={(text) => {
+        onManual={() => {
+          setAutoOpen(false);
+          openAdd();
+        }}
+        onCapture={() => {
+          setAutoOpen(false);
+          setCaptureOpen(true);
+        }}
+        onSaved={(text, focus) => {
+          if (focus) setFocusDate(focus);
           setMessage(text);
           setAutoOpen(false);
+          router.refresh();
+        }}
+      />
+
+      <AutoIncome
+        open={captureOpen}
+        existing={incomes.map((income) => ({
+          date: income.date,
+          kind: income.kind,
+          currency: incomeCurrency(income),
+          amount: incomeAmount(income),
+          note: income.note,
+        }))}
+        onClose={() => setCaptureOpen(false)}
+        onSaved={(text) => {
+          setMessage(text);
+          setCaptureOpen(false);
           router.refresh();
         }}
       />

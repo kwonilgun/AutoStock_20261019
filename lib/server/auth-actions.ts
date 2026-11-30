@@ -9,6 +9,7 @@ import { ADMIN_ID, ensureAdminAccount, isUniqueEmailError, registerUser } from "
 import { loginAllowed } from "@/lib/server/approval";
 import { hashPassword, verifyPassword } from "@/lib/server/password";
 import { createSession, destroySession, getCurrentUser } from "@/lib/server/session";
+import { dropTelegramRuntime } from "@/lib/server/telegram";
 import { forgetViews } from "@/lib/server/view-cache";
 
 export type AuthState = { message: string; ok?: boolean } | null;
@@ -129,6 +130,7 @@ export async function deleteAccount(_prev: AuthState, formData: FormData): Promi
   const record = await prisma.user.findUnique({ where: { id: user.id } });
   const valid = await verifyPassword(parsed.data, record?.passwordHash);
   if (!record || !valid) return { message: "비밀번호가 올바르지 않습니다." };
+  await dropTelegramRuntime(user.id);
   await prisma.user.delete({ where: { id: user.id } });
   forgetViews(user.id);
   await destroySession();

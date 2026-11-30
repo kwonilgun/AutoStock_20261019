@@ -108,10 +108,18 @@ export function resolveHoldingPrice(row: {
   return { avgPrice, currentPrice };
 }
 
-/** 확인 화면에서 1주 평균금액을 비울 이유. current는 표의 현재가와 같다. */
-export function holdingAvgWarning(avgText: string, currentPrice: number | null): "current" | "missing" | null {
+/** 확인 화면에서 1주 평균금액을 비울 이유. current는 표의 현재가와 같다. 증권사 수치는 현재가와 같아도 평균금액으로 둔다. */
+export function holdingAvgWarning(
+  avgText: string,
+  currentPrice: number | null,
+  trustAverage = false,
+): "current" | "missing" | null {
   const avg = Number(avgText.replace(/,/g, ""));
-  if (avg > 0) return currentPrice != null && sameHoldingPrice(avg, currentPrice) ? "current" : null;
+  if (avg > 0) {
+    if (trustAverage) return null;
+    return currentPrice != null && sameHoldingPrice(avg, currentPrice) ? "current" : null;
+  }
+  if (trustAverage) return "missing";
   return currentPrice != null ? "current" : "missing";
 }
 

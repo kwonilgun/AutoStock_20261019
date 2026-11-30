@@ -121,6 +121,7 @@ describe("1주 평균금액과 현재가", () => {
     });
     expect(holdingAvgWarning("", 71000)).toBe("current");
     expect(holdingAvgWarning("71000", 71000)).toBe("current");
+    expect(holdingAvgWarning("71000", 71000, true)).toBeNull();
   });
 
   it("금액 칸이 없으면 입력을 요구한다", () => {
