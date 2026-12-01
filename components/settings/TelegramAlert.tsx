@@ -27,6 +27,7 @@ export function TelegramAlert({
   linked,
   botReady,
   botLast4,
+  botId,
   over,
   under,
   morning,
@@ -35,6 +36,7 @@ export function TelegramAlert({
   linked: boolean;
   botReady: boolean;
   botLast4: string;
+  botId: string;
   over: number;
   under: number;
   morning: string;
@@ -43,6 +45,7 @@ export function TelegramAlert({
   const [connected, setConnected] = useState(linked);
   const [ready, setReady] = useState(botReady);
   const [last4, setLast4] = useState(botLast4);
+  const [ownedBotId, setOwnedBotId] = useState(botId);
   const [tokenText, setTokenText] = useState("");
   const [tokenEditing, setTokenEditing] = useState(false);
   const [tokenMessage, setTokenMessage] = useState<string | null>(null);
@@ -101,6 +104,7 @@ export function TelegramAlert({
             if (!result.ok) return;
             setReady(true);
             setLast4(result.last4);
+            setOwnedBotId(result.botId);
             setTokenText("");
             setTokenEditing(false);
             setConnected(result.linked);
@@ -126,8 +130,12 @@ export function TelegramAlert({
           />
         </label>
         <p className="text-[13px] leading-5 text-[#6b7684]">
-          BotFather에서 만든 봇의 토큰입니다. 다른 회원도 같은 토큰을 넣을 수 있습니다. 채팅은 회원마다 따로 연결하고, 토큰은 암호화해서 두며 저장 뒤에는 끝 네 자리만 보여 줍니다.
+          BotFather에서 이 계정만 쓰는 봇을 만든 뒤 그 토큰을 넣습니다. 다른 회원이 이미 쓰는 봇 아이디는 저장되지 않습니다. 토큰은
+          암호화해서 두며, 저장 뒤에는 봇 아이디와 끝 네 자리만 보여 줍니다.
         </p>
+        {ready && ownedBotId ? (
+          <p className="text-[13px] font-medium text-[#4e5968]">이 계정의 봇 아이디 {ownedBotId}</p>
+        ) : null}
         <div className="flex items-center gap-2">
           <button
             type="submit"
@@ -150,6 +158,7 @@ export function TelegramAlert({
                   if (!result.ok) return;
                   setReady(false);
                   setLast4("");
+                  setOwnedBotId("");
                   setTokenText("");
                   setConnected(false);
                   setUrl(null);

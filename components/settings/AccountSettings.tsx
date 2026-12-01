@@ -43,6 +43,7 @@ export async function AccountSettings({
           linked={telegram.linked}
           botReady={telegram.botReady}
           botLast4={telegram.botLast4}
+          botId={telegram.botId}
           over={telegram.over}
           under={telegram.under}
           morning={telegram.morning}

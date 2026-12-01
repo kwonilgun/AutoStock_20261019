@@ -29,6 +29,7 @@ export async function readTelegramLink(userId: string): Promise<{
   linked: boolean;
   botReady: boolean;
   botLast4: string;
+  botId: string;
   over: number;
   under: number;
   morning: string;
@@ -41,6 +42,7 @@ export async function readTelegramLink(userId: string): Promise<{
       telegramLinkCode: true,
       telegramBotCipher: true,
       telegramBotLast4: true,
+      telegramBotId: true,
       telegramGapOver: true,
       telegramGapUnder: true,
       telegramMorning: true,
@@ -57,6 +59,7 @@ export async function readTelegramLink(userId: string): Promise<{
     linked: Boolean(user?.telegramChatId),
     botReady: Boolean(user?.telegramBotCipher),
     botLast4: user?.telegramBotLast4 ?? "",
+    botId: user?.telegramBotId ?? "",
     over: band.over,
     under: band.under,
     morning: formatAlertClock(times.morning),
@@ -66,7 +69,7 @@ export async function readTelegramLink(userId: string): Promise<{
 
 export async function saveTelegramBotToken(
   raw: string,
-): Promise<{ ok: true; message: string; last4: string; linked: boolean } | { ok: false; message: string }> {
+): Promise<{ ok: true; message: string; last4: string; botId: string; linked: boolean } | { ok: false; message: string }> {
   const userId = await memberId();
   if (!userId) return { ok: false, message: "로그인한 회원만 저장할 수 있습니다." };
   const token = cleanTelegramToken(raw);
@@ -78,8 +81,9 @@ export async function saveTelegramBotToken(
     revalidatePath("/settings");
     return {
       ok: true,
-      message: saved.relink ? "봇 토큰을 저장했습니다. 이 봇으로 연결하세요." : "봇 토큰을 저장했습니다.",
+      message: saved.relink ? "봇 토큰을 저장했습니다. 이 계정의 봇으로 연결하세요." : "봇 토큰을 저장했습니다.",
       last4: saved.last4,
+      botId: saved.botId,
       linked: Boolean(row?.telegramChatId),
     };
   } catch (error) {

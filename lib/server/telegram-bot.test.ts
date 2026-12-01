@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { decryptSecret } from "@/lib/server/secret-box";
-import { clearTelegramBot, persistTelegramBot } from "@/lib/server/telegram-bot";
+import { clearTelegramBot, persistTelegramBot, separateSharedTelegramBots } from "@/lib/server/telegram-bot";
 import { TELEGRAM_LINK_MS, matchTelegramStart } from "@/lib/server/telegram";
 
 const EMAIL = "telegram-bot-test@example.com";
 const OTHER = "telegram-bot-other@example.com";
 const TOKEN = "123456789:AAHexampleTokenValue_1234567890";
+const SAME_BOT = "123456789:CCHexampleTokenValue_1111111111";
 const NEXT = "987654321:BBHexampleTokenValue_0987654321";
 
 describe("회원별 텔레그램 봇 토큰", () => {
@@ -21,8 +22,9 @@ describe("회원별 텔레그램 봇 토큰", () => {
     });
     const saved = await persistTelegramBot(user.id, TOKEN);
     const row = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(saved).toEqual({ last4: TOKEN.slice(-4), relink: true });
+    expect(saved).toEqual({ last4: TOKEN.slice(-4), botId: "123456789", relink: true });
     expect(row.telegramBotCipher).not.toContain(TOKEN);
+    expect(row.telegramBotId).toBe("123456789");
     expect(row.telegramChatId).toBeNull();
     expect(decryptSecret(row.telegramBotCipher)).toBe(TOKEN);
 
@@ -35,35 +37,77 @@ describe("회원별 텔레그램 봇 토큰", () => {
     await persistTelegramBot(user.id, NEXT);
     const changed = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(changed.telegramChatId).toBeNull();
+    expect(changed.telegramBotId).toBe("987654321");
     expect(decryptSecret(changed.telegramBotCipher)).toBe(NEXT);
 
     await clearTelegramBot(user.id);
     const cleared = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(cleared.telegramBotCipher).toBe("");
+    expect(cleared.telegramBotId).toBeNull();
     expect(cleared.telegramBotHash).toBeNull();
   });
 
-  it("같은 봇 토큰을 다른 계정도 저장하고, 한쪽을 지워도 다른 쪽은 남는다", async () => {
+  it("다른 계정은 같은 봇 아이디를 저장하지 못한다", async () => {
     process.env.ADVICE_KEY_SECRET = process.env.ADVICE_KEY_SECRET || "test-secret-for-telegram";
     const first = await prisma.user.create({ data: { email: EMAIL, passwordHash: "test", approved: true } });
-    const second = await prisma.user.create({ data: { email: OTHER, passwordHash: "test", approved: true, telegramChatId: "200" } });
+    const second = await prisma.user.create({
+      data: { email: OTHER, passwordHash: "test", approved: true, telegramChatId: "200" },
+    });
     await persistTelegramBot(first.id, TOKEN);
     await prisma.user.update({ where: { id: first.id }, data: { telegramChatId: "100" } });
-    const saved = await persistTelegramBot(second.id, TOKEN);
-    const shared = await prisma.user.findUniqueOrThrow({ where: { id: first.id } });
-    const joined = await prisma.user.findUniqueOrThrow({ where: { id: second.id } });
-    expect(saved.relink).toBe(true);
-    expect(shared.telegramChatId).toBe("100");
-    expect(shared.telegramBotHash).toBe(joined.telegramBotHash);
-    expect(joined.telegramChatId).toBeNull();
-    expect(decryptSecret(joined.telegramBotCipher)).toBe(TOKEN);
 
-    await clearTelegramBot(second.id);
+    await expect(persistTelegramBot(second.id, TOKEN)).rejects.toThrow(/다른 회원/);
+    await expect(persistTelegramBot(second.id, SAME_BOT)).rejects.toThrow(/다른 회원/);
+
+    const kept = await prisma.user.findUniqueOrThrow({ where: { id: first.id } });
+    const blocked = await prisma.user.findUniqueOrThrow({ where: { id: second.id } });
+    expect(decryptSecret(kept.telegramBotCipher)).toBe(TOKEN);
+    expect(kept.telegramBotId).toBe("123456789");
+    expect(kept.telegramChatId).toBe("100");
+    expect(blocked.telegramBotCipher).toBe("");
+    expect(blocked.telegramBotId).toBeNull();
+    expect(blocked.telegramChatId).toBe("200");
+
+    const own = await persistTelegramBot(second.id, NEXT);
+    expect(own.botId).toBe("987654321");
+    const saved = await prisma.user.findUniqueOrThrow({ where: { id: second.id } });
+    expect(saved.telegramBotId).toBe("987654321");
+    expect(saved.telegramBotId).not.toBe(kept.telegramBotId);
+  });
+
+  it("이미 나눠 쓰던 봇은 먼저 만든 계정만 남긴다", async () => {
+    process.env.ADVICE_KEY_SECRET = process.env.ADVICE_KEY_SECRET || "test-secret-for-telegram";
+    const first = await prisma.user.create({
+      data: { email: EMAIL, passwordHash: "test", approved: true, telegramChatId: "100" },
+    });
+    const second = await prisma.user.create({
+      data: { email: OTHER, passwordHash: "test", approved: true, telegramChatId: "200" },
+    });
+    await persistTelegramBot(first.id, TOKEN);
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: first.id } });
+    await prisma.user.update({
+      where: { id: first.id },
+      data: { telegramChatId: "100" },
+    });
+    await prisma.user.update({
+      where: { id: second.id },
+      data: {
+        telegramBotCipher: stored.telegramBotCipher,
+        telegramBotLast4: TOKEN.slice(-4),
+        telegramBotHash: stored.telegramBotHash,
+        telegramBotId: null,
+      },
+    });
+
+    await separateSharedTelegramBots();
+
     const kept = await prisma.user.findUniqueOrThrow({ where: { id: first.id } });
     const cleared = await prisma.user.findUniqueOrThrow({ where: { id: second.id } });
+    expect(kept.telegramBotId).toBe("123456789");
     expect(decryptSecret(kept.telegramBotCipher)).toBe(TOKEN);
     expect(kept.telegramChatId).toBe("100");
-    expect(cleared.telegramBotHash).toBeNull();
+    expect(cleared.telegramBotId).toBeNull();
+    expect(cleared.telegramBotCipher).toBe("");
     expect(cleared.telegramChatId).toBeNull();
   });
 });

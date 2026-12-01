@@ -112,7 +112,7 @@ export function matchTelegramStart(rows: TelegramLinkRow[], start: StartMessage)
   return { kind: "link", userId: user.id };
 }
 
-/** 계정 삭제나 토큰 교체 때, 이 봇을 쓰는 다른 회원이 없으면 폴러와 커서를 치운다. */
+/** 계정 삭제나 토큰 교체 때 이 회원의 폴러와 커서를 치운다. 다른 회원이 같은 봇을 쓰면 그 줄은 남긴다. */
 export async function dropTelegramRuntime(userId: string): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: userId },

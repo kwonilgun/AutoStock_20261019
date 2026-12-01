@@ -54,7 +54,9 @@ model User {
   /// 이 회원의 봇 토큰. 평문은 저장하지 않는다.
   telegramBotCipher String @default("")
   telegramBotLast4  String @default("")
-  /// 봇 토큰 해시. 여러 회원이 같은 봇을 쓸 수 있다. 없으면 null.
+  /// 이 회원만 쓰는 텔레그램 봇 아이디. 토큰에서 콜론 앞 숫자다. 다른 회원과 겹치지 않는다.
+  telegramBotId     String? @unique
+  /// 봇 토큰 해시. 이 회원의 봇만 가리킨다. 없으면 null.
   telegramBotHash   String?
   /// 연결 버튼이 만든 일회용 코드. 텔레그램 /start 값과 맞으면 채팅을 저장한다.
   telegramLinkCode String? @unique
@@ -362,7 +364,7 @@ model GapAlertLog {
   @@unique([userId, day, slot])
 }
 
-/// 텔레그램 getUpdates 커서. id는 봇 토큰 해시다. 같은 봇은 줄을 하나만 읽는다.
+/// 텔레그램 getUpdates 커서. id는 봇 토큰 해시다. 봇 아이디는 회원마다 하나다.
 model TelegramCursor {
   id       String @id
   updateId Int    @default(0)
