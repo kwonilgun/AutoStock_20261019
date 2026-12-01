@@ -11,13 +11,9 @@ export function TossKeyForm({ saved }: { saved: TossKeyMask | null }) {
   const [mask, setMask] = useState(saved);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [secretEditing, setSecretEditing] = useState(false);
-  const [idEditing, setIdEditing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [pending, start] = useTransition();
-  const secretMask = mask && clientSecret.length === 0 && !secretEditing ? `····${mask.clientSecretLast4}` : "";
-  const idMask = mask && clientId.length === 0 && !idEditing ? `····${mask.clientIdLast4}` : "";
 
   return (
     <section className="rounded-[22px] bg-white px-5 py-5">
@@ -52,8 +48,6 @@ export function TossKeyForm({ saved }: { saved: TossKeyMask | null }) {
             setMask(result.saved);
             setClientId("");
             setClientSecret("");
-            setSecretEditing(false);
-            setIdEditing(false);
           });
         }}
       >
@@ -63,10 +57,7 @@ export function TossKeyForm({ saved }: { saved: TossKeyMask | null }) {
             name="clientId"
             autoComplete="off"
             spellCheck={false}
-            readOnly={Boolean(idMask)}
-            value={idMask || clientId}
-            onFocus={() => setIdEditing(true)}
-            onBlur={() => setIdEditing(false)}
+            value={clientId}
             onChange={(event) => setClientId(event.target.value)}
             className={fieldClass}
           />
@@ -75,13 +66,10 @@ export function TossKeyForm({ saved }: { saved: TossKeyMask | null }) {
           <span className="text-[13px] font-semibold text-[#4e5968]">Client Secret</span>
           <input
             name="clientSecret"
-            type={secretMask ? "text" : "password"}
-            autoComplete="off"
+            type="password"
+            autoComplete="new-password"
             spellCheck={false}
-            readOnly={Boolean(secretMask)}
-            value={secretMask || clientSecret}
-            onFocus={() => setSecretEditing(true)}
-            onBlur={() => setSecretEditing(false)}
+            value={clientSecret}
             onChange={(event) => setClientSecret(event.target.value)}
             className={fieldClass}
           />
