@@ -1,3 +1,6 @@
+import { closeSync, mkdirSync, openSync, statSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { prisma } from "@/lib/db";
 import { isBareTelegramStart, telegramStartCode } from "@/lib/engine/gap-alert";
 import { cleanTelegramToken } from "@/lib/telegram-token";
@@ -13,6 +16,7 @@ const UNLINKED_TEXT = "설정에서 텔레그램 연결을 누른 뒤, 여기로
 
 export const TELEGRAM_LINK_MS = 24 * 60 * 60 * 1000;
 const POLL_MS = 30 * 60 * 1000;
+const POLL_LOCK_MS = 60 * 1000;
 
 type TelegramChat = { id: number; type?: string };
 type TelegramUpdate = {
@@ -134,18 +138,72 @@ function retireTelegramPoller(hash: string): void {
   state.until = 0;
 }
 
-/** 이 봇에 쌓인 시작 메시지를 회원별 연결 코드와 맞춘다. */
-export function consumeTelegramLinks(token: string, timeout = 0): Promise<void> {
+function pollLockPath(hash: string): string {
+  const dir = join(tmpdir(), "eggbalance-telegram");
+  mkdirSync(dir, { recursive: true });
+  return join(dir, `${hash}.lock`);
+}
+
+/** 서버 번들이 둘로 나뉘어도 getUpdates는 봇당 하나만 나간다. */
+function acquirePollLock(hash: string): boolean {
+  const path = pollLockPath(hash);
+  const claim = () => {
+    closeSync(openSync(path, "wx"));
+  };
+  try {
+    claim();
+    return true;
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code !== "EEXIST") throw error;
+    try {
+      if (Date.now() - statSync(path).mtimeMs < POLL_LOCK_MS) return false;
+      unlinkSync(path);
+    } catch {
+      return false;
+    }
+    try {
+      claim();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function releasePollLock(hash: string): void {
+  try {
+    unlinkSync(pollLockPath(hash));
+  } catch {
+    /* 이미 없거나 다른 폴러가 갱신했다 */
+  }
+}
+
+/** 이 봇에 쌓인 시작 메시지를 회원별 연결 코드와 맞춘다. 잠금을 못 얻으면 조회하지 않는다. */
+export function consumeTelegramLinks(token: string, timeout = 0): Promise<boolean> {
   const clean = cleanTelegramToken(token);
-  if (!clean) return Promise.resolve();
+  if (!clean) return Promise.resolve(false);
   const state = botPoll(hashTelegramToken(clean));
   const job = state.chain.then(() => readTelegramLinks(clean, timeout));
-  state.chain = job.catch(() => undefined);
+  state.chain = job.then(
+    () => undefined,
+    () => undefined,
+  );
   return job;
 }
 
-async function readTelegramLinks(token: string, timeout: number): Promise<void> {
+async function readTelegramLinks(token: string, timeout: number): Promise<boolean> {
   const hash = hashTelegramToken(token);
+  if (!acquirePollLock(hash)) return false;
+  try {
+    await readTelegramLinksLocked(token, hash, timeout);
+    return true;
+  } finally {
+    releasePollLock(hash);
+  }
+}
+
+async function readTelegramLinksLocked(token: string, hash: string, timeout: number): Promise<void> {
   const cursor = await prisma.telegramCursor.upsert({
     where: { id: hash },
     create: { id: hash, updateId: 0 },
@@ -236,9 +294,14 @@ async function watchTelegramLinks(hash: string, token: string, gen: number): Pro
     });
     if (!pending || registry().boot !== bootGen || botPoll(hash).gen !== gen) return;
     try {
-      await consumeTelegramLinks(token, 20);
+      const polled = await consumeTelegramLinks(token, 20);
+      if (!polled) await new Promise((resolve) => setTimeout(resolve, 2000));
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown";
+      if (message.includes("terminated by other getUpdates")) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        continue;
+      }
       console.error(`[telegram] poll ${message}`);
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
