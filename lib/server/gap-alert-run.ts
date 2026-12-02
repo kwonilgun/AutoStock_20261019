@@ -94,7 +94,7 @@ export async function sendCurrentGap(user: GapUser & { telegramChatId: string | 
   const hits = alertHits(buckets, band);
   if (hits.length === 0) return { ok: false, message: "설정한 범위를 벗어난 묶음이 없습니다." };
   try {
-    await sendTelegram(token, user.telegramChatId, formatGapAlert(formatWhen(new Date()), hits, "에그발란스 지금 괴리", band));
+    await sendTelegram(token, user.telegramChatId, formatGapAlert(formatWhen(new Date()), hits, "에그발란스 지금 괴리", band), user.email);
   } catch (error) {
     console.error(`[gap-alert] now send ${user.email} ${errorText(error)}`);
     return { ok: false, message: "텔레그램으로 보내지 못했습니다." };
@@ -188,7 +188,7 @@ async function deliverOne(
     return "already";
   }
   try {
-    await sendTelegram(token, chatId, formatGapAlert(when, hits, "에그발란스 괴리", gapAlertBand(user.telegramGapOver, user.telegramGapUnder)));
+    await sendTelegram(token, chatId, formatGapAlert(when, hits, "에그발란스 괴리", gapAlertBand(user.telegramGapOver, user.telegramGapUnder)), user.email);
     return "sent";
   } catch (error) {
     await prisma.gapAlertLog.delete({ where: { userId_day_slot: { userId: user.id, day, slot: slotId } } }).catch(() => undefined);

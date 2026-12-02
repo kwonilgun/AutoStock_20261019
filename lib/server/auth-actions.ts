@@ -34,6 +34,21 @@ function fieldMessage(error: z.ZodError) {
   return error.issues[0]?.message ?? "입력값을 다시 확인해 주세요.";
 }
 
+function seoulStamp(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")}`;
+}
+
 export async function signIn(_prev: AuthState, formData: FormData): Promise<AuthState> {
   const parsed = loginCredentials.safeParse({
     email: formData.get("email"),
@@ -48,7 +63,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
     return { message: "관리자 승인 전에는 로그인할 수 없습니다. 승인 후 다시 시도해 주세요." };
   }
   await createSession(user.id);
-  console.log(`[use] ${user.email} 로그인`);
+  console.log(`[use] ${user.email} 로그인 ${seoulStamp()}`);
   if (user.role === "admin") redirect(user.mustChangePassword ? "/admin/password" : "/admin");
   redirect("/");
 }

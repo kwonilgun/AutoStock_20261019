@@ -2,6 +2,7 @@ import { getCurrentUser } from "@/lib/server/session";
 import { readTossCredentials } from "@/lib/server/toss-keys";
 import { bondMaturityIncomes, parseTossIncomePage, tossIncomePath, uniqueTossIncomes, type TossCashIncome } from "@/lib/toss/income";
 import { parseTossAccountSeq, parseTossHoldings, type TossHolding } from "@/lib/toss/parse";
+import { parseTossPrices, TOSS_PRICE_LIMIT, tossPricesPath, type TossPrice, type TossQuote } from "@/lib/toss/price";
 
 const BASE_URL = "https://openapi.tossinvest.com";
 
@@ -154,6 +155,70 @@ async function readIncomeType(
     cursor = parsed.nextCursor;
   }
   return { items: collected, rows, truncated };
+}
+
+async function readPrices(session: Session, symbols: string[]): Promise<TossPrice[]> {
+  if (symbols.length === 0) return [];
+  try {
+    const payload = await tossFetch(tossPricesPath(symbols), {
+      headers: { Authorization: `Bearer ${session.token}`, Accept: "application/json" },
+    });
+    return parseTossPrices(payload);
+  } catch (error) {
+    if (error instanceof TossHttpError && (error.status === 400 || error.status === 404) && symbols.length > 1) {
+      const mid = Math.ceil(symbols.length / 2);
+      const [left, right] = await Promise.all([
+        readPrices(session, symbols.slice(0, mid)),
+        readPrices(session, symbols.slice(mid)),
+      ]);
+      return [...left, ...right];
+    }
+    if (error instanceof TossHttpError && (error.status === 400 || error.status === 404)) return [];
+    throw error;
+  }
+}
+
+function priceChunks(symbols: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let index = 0; index < symbols.length; index += TOSS_PRICE_LIMIT) {
+    chunks.push(symbols.slice(index, index + TOSS_PRICE_LIMIT));
+  }
+  return chunks;
+}
+
+/**
+ * 회원 키로 현재가를 읽는다. 키 없음·연결 실패·응답에 없는 종목은 맵에 넣지 않아, 호출자가 기존 시세를 쓰게 한다.
+ * 시세는 계좌 헤더 없이 토큰만 쓴다. 키와 계좌번호는 반환하지 않는다.
+ */
+export async function loadTossPrices(userId: string, symbols: string[]): Promise<Map<string, TossQuote>> {
+  const quotes = new Map<string, TossQuote>();
+  if (!userId || symbols.length === 0) return quotes;
+  const keys = await readTossCredentials(userId).catch(() => null);
+  if (!keys || keys === "corrupt") return quotes;
+  try {
+    let session = await openSession(userId, keys);
+    for (const chunk of priceChunks(symbols)) {
+      try {
+        for (const row of await readPrices(session, chunk)) {
+          quotes.set(row.symbol, { price: row.price, currency: row.currency });
+        }
+      } catch (error) {
+        if (!(error instanceof TossHttpError) || error.status !== 401) continue;
+        try {
+          forgetTossSession(userId);
+          session = await openSession(userId, keys);
+          for (const row of await readPrices(session, chunk)) {
+            quotes.set(row.symbol, { price: row.price, currency: row.currency });
+          }
+        } catch {
+          // 이 묶음은 기존 시세로 넘긴다.
+        }
+      }
+    }
+  } catch {
+    return quotes;
+  }
+  return quotes;
 }
 
 async function readHoldings(session: Session): Promise<TossHolding[]> {

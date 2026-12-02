@@ -82,12 +82,46 @@ export async function telegramUsername(token: string): Promise<string> {
   return username;
 }
 
-export async function sendTelegram(token: string, chatId: string, text: string): Promise<void> {
+function seoulStamp(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")}`;
+}
+
+async function telegramRecipient(chatId: string, known?: string): Promise<string> {
+  const named = known?.trim();
+  if (named) return named;
+  try {
+    const user = await prisma.user.findFirst({
+      where: { telegramChatId: chatId },
+      select: { email: true },
+    });
+    if (user?.email) return user.email;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "fail";
+    console.error(`[telegram] recipient lookup chat=${chatId} ${message}`);
+  }
+  return "";
+}
+
+export async function sendTelegram(token: string, chatId: string, text: string, recipient?: string): Promise<void> {
   await telegramCall(token, "sendMessage", {
     chat_id: chatId,
     text,
     disable_web_page_preview: true,
   });
+  const who = await telegramRecipient(chatId, recipient);
+  const target = who ? `${who} chat=${chatId}` : `chat=${chatId}`;
+  console.log(`[telegram] sent ${target} ${seoulStamp()}`);
 }
 
 export function makeLinkCode(): string {
@@ -246,7 +280,7 @@ async function applyStart(hash: string, token: string, start: StartMessage): Pro
     return;
   }
   const user = rows.find((row) => row.id === matched.userId);
-  await sendTelegram(token, start.chatId, LINKED_TEXT);
+  await sendTelegram(token, start.chatId, LINKED_TEXT, user?.email ?? matched.userId);
   await prisma.$transaction([
     prisma.user.updateMany({
       where: { telegramBotHash: hash, telegramChatId: start.chatId, NOT: { id: matched.userId } },

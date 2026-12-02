@@ -13,6 +13,9 @@ import {
   type SecurityMatch,
 } from "@/lib/quotes/parse";
 import { acceptsAutoQuote, isKrCode, isPlainCashTicker, yahooSymbols } from "@/lib/quotes/symbol";
+import { getCurrentUser } from "@/lib/server/session";
+import { loadTossPrices } from "@/lib/server/toss";
+import { partitionTossQuotes, tossPriceSymbols, type TossQuote } from "@/lib/toss/price";
 
 export type CloseQuote = MarketQuote & {
   date: string;
@@ -74,7 +77,7 @@ export type QuoteLookup =
 
 type QuoteAttempt = { status: "ok"; quote: CloseQuote } | { status: "missing" } | { status: "unavailable" };
 
-/** 서울 날짜 기준으로 하루 한 번 종가를 받는다. 실패하면 마지막 저장값을 돌려주고 fresh는 false다. */
+/** 서울 날짜 기준으로 하루 한 번 종가를 받는다. 토스 시세가 있으면 그걸 쓰고, 없으면 야후를 쓴다. 실패하면 마지막 저장값을 돌려주고 fresh는 false다. */
 export async function latestClose(ticker: string): Promise<CloseQuote | null> {
   const key = normalizeTicker(ticker);
   const symbols = yahooSymbols(key);
@@ -82,7 +85,7 @@ export async function latestClose(ticker: string): Promise<CloseQuote | null> {
   const today = seoulDay();
   const cached = await readTodayQuote(key, today);
   if (cached) return cached;
-  const fetched = await fetchAndStore(key, symbols);
+  const fetched = await fetchPreferringToss(key, symbols);
   if (fetched.status === "ok") return fetched.quote;
   return previousClose(key);
 }
@@ -94,9 +97,48 @@ export async function requireQuote(ticker: string): Promise<QuoteLookup> {
   if (!key || symbols.length === 0) return { status: "missing" };
   const cached = await readTodayQuote(key, seoulDay());
   if (cached) return { status: "ok", price: cached.price, currency: cached.currency };
-  const fetched = await fetchAndStore(key, symbols);
+  const fetched = await fetchPreferringToss(key, symbols);
   if (fetched.status === "ok") return { status: "ok", price: fetched.quote.price, currency: fetched.quote.currency };
   return { status: fetched.status };
+}
+
+async function signedInUserId(): Promise<string | null> {
+  try {
+    const user = await getCurrentUser();
+    if (!user || user.role !== "user") return null;
+    return user.id;
+  } catch {
+    return null;
+  }
+}
+
+/** 로그인한 회원의 토스 시세가 있으면 저장하고, 없으면 야후 종가를 받는다. */
+async function fetchPreferringToss(ticker: string, symbols: string[]): Promise<QuoteAttempt> {
+  const userId = await signedInUserId();
+  const symbolsForToss = userId ? tossPriceSymbols([ticker]) : [];
+  if (userId && symbolsForToss.length > 0) {
+    const quotes = await loadTossPrices(userId, symbolsForToss).catch(() => new Map<string, TossQuote>());
+    const quote = quotes.get(ticker);
+    if (quote) {
+      const stored = await storeClose(ticker, quote);
+      if (stored.status === "ok") return stored;
+    }
+  }
+  return fetchAndStore(ticker, symbols);
+}
+
+async function storeClose(ticker: string, quote: MarketQuote): Promise<QuoteAttempt> {
+  const today = seoulDay();
+  try {
+    await prisma.priceCache.upsert({
+      where: { ticker_date: { ticker, date: today } },
+      create: { ticker, date: today, currency: quote.currency, close: quote.price },
+      update: { currency: quote.currency, close: quote.price },
+    });
+    return { status: "ok", quote: { ...quote, date: today, fresh: true } };
+  } catch {
+    return { status: "unavailable" };
+  }
 }
 
 async function readTodayQuote(ticker: string, today: string): Promise<CloseQuote | null> {
@@ -109,7 +151,6 @@ async function readTodayQuote(ticker: string, today: string): Promise<CloseQuote
 }
 
 async function fetchAndStore(ticker: string, symbols: string[]): Promise<QuoteAttempt> {
-  const today = seoulDay();
   let missing = false;
   let unavailable = false;
   try {
@@ -123,13 +164,9 @@ async function fetchAndStore(ticker: string, symbols: string[]): Promise<QuoteAt
         unavailable = true;
         continue;
       }
-      const quote = fetched.quote;
-      await prisma.priceCache.upsert({
-        where: { ticker_date: { ticker, date: today } },
-        create: { ticker, date: today, currency: quote.currency, close: quote.price },
-        update: { currency: quote.currency, close: quote.price },
-      });
-      return { status: "ok", quote: { ...quote, date: today, fresh: true } };
+      const stored = await storeClose(ticker, fetched.quote);
+      if (stored.status === "ok") return stored;
+      unavailable = true;
     }
   } catch {
     return { status: "unavailable" };
@@ -291,9 +328,13 @@ export function oldestAutoQuoteAt(holdings: PriceHolding[]): number | null {
 
 /**
  * 주식·채권·자산 시세를 다시 받는다. freshAfter보다 나중에 받은 종목은 저장값을 쓴다.
+ * 토스 키가 있으면 현재가를 토스에서 먼저 받고, 없거나 통화가 다르거나 실패한 종목만 야후로 받는다.
  * 현금과 직접 입력한 가격은 그대로 둔다. 네트워크를 쳤으면 true다.
  */
-export async function refreshPrices<T extends { holdings: PriceHolding[] }>(portfolio: T, freshAfter?: Date): Promise<boolean> {
+export async function refreshPrices<T extends { userId?: string | null; holdings: PriceHolding[] }>(
+  portfolio: T,
+  freshAfter?: Date,
+): Promise<boolean> {
   const named = await fillMissingNames(portfolio.holdings);
   let autos = autoQuoteHoldings(portfolio.holdings);
   if (freshAfter) {
@@ -302,11 +343,25 @@ export async function refreshPrices<T extends { holdings: PriceHolding[] }>(port
   if (autos.length === 0) return named;
   const quotes = new Map<string, CloseQuote>();
   const tickers = [...new Set(autos.map((holding) => normalizeTicker(holding.ticker)))];
+  const symbols = tossPriceSymbols(tickers);
+  const toss =
+    portfolio.userId && symbols.length > 0
+      ? await loadTossPrices(portfolio.userId, symbols).catch(() => new Map<string, TossQuote>())
+      : new Map<string, TossQuote>();
+  const { accepted, fallback } = partitionTossQuotes(tickers, autos, toss);
+  const yahooTickers = [...fallback];
   await Promise.all(
-    tickers.map(async (ticker) => {
-      const symbols = yahooSymbols(ticker);
-      if (symbols.length === 0) return;
-      const fetched = await fetchAndStore(ticker, symbols);
+    [...accepted].map(async ([ticker, quote]) => {
+      const stored = await storeClose(ticker, quote);
+      if (stored.status === "ok") quotes.set(ticker, stored.quote);
+      else yahooTickers.push(ticker);
+    }),
+  );
+  await Promise.all(
+    yahooTickers.map(async (ticker) => {
+      const symbolsForYahoo = yahooSymbols(ticker);
+      if (symbolsForYahoo.length === 0) return;
+      const fetched = await fetchAndStore(ticker, symbolsForYahoo);
       if (fetched.status === "ok") quotes.set(ticker, fetched.quote);
     }),
   );
