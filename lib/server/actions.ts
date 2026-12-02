@@ -16,7 +16,7 @@ import { lookupName, requireQuote, searchSecurities, searchSecurity } from "@/li
 import type { SecurityMatch } from "@/lib/quotes/parse";
 import { isPlainCashTicker } from "@/lib/quotes/symbol";
 import { getCurrentUser } from "@/lib/server/session";
-import { loadTossHoldings } from "@/lib/server/toss";
+import { loadBrokerHoldings } from "@/lib/server/broker-holdings";
 import { tossPreviewRows } from "@/lib/toss/import";
 import { getOwnedPortfolio, getView, replaceWithExample } from "@/lib/server/portfolio";
 import { forgetViews } from "@/lib/server/view-cache";
@@ -52,12 +52,13 @@ export async function refreshQuotesAndFx(): Promise<ActionResult> {
   }
 }
 
-/** 토스 보유가 있으면 수량과 1주 평균금액을 맞춘다. 키 없음과 빈 계좌는 알리지 않고, 연결 실패만 이유를 남긴다. */
-async function syncTossHoldings(): Promise<string | null> {
-  const result = await loadTossHoldings();
+/** 토스·한국투자증권 보유가 있으면 수량과 1주 평균금액을 맞춘다. 키 없음과 빈 계좌는 알리지 않고, 연결 실패만 이유를 남긴다. */
+async function syncBrokerHoldings(): Promise<string | null> {
+  const result = await loadBrokerHoldings();
   if (result.status === "unconfigured" || result.status === "hidden") return null;
   if (result.status === "error") return result.message;
-  if (result.items.length === 0) return null;
+  const notices = result.notices.filter(Boolean);
+  if (result.items.length === 0) return notices.join(" ") || null;
 
   const portfolio = await getOwnedPortfolio();
   const held = portfolio.holdings
@@ -87,15 +88,16 @@ async function syncTossHoldings(): Promise<string | null> {
     });
     if (!saved.ok) failed += 1;
   }
-  return failed > 0 ? "토스 종목 일부를 반영하지 못했습니다." : null;
+  if (failed > 0) notices.unshift("보유 종목 일부를 반영하지 못했습니다.");
+  return notices.length > 0 ? notices.join(" ") : null;
 }
 
-/** 자산 카드의 업데이트. 토스 보유를 먼저 맞추고, 이어서 시세와 환율을 다시 받는다. */
+/** 자산 카드의 업데이트. 저장된 증권사 보유를 먼저 맞추고, 이어서 시세와 환율을 다시 받는다. */
 export async function updateAssetCard(): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user || user.role === "admin") return { ok: true };
-    const notice = await syncTossHoldings();
+    const notice = await syncBrokerHoldings();
     await forceRefreshLiveMarks(user.id);
     refresh(user.id);
     return notice ? { ok: true, message: notice } : { ok: true };
