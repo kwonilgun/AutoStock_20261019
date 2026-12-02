@@ -3,6 +3,8 @@ import {
   allIncomeTotals,
   bucketDate,
   canShiftForward,
+  incomeFetchRange,
+  isIncomeFetchRange,
   shiftPeriod,
   summarizeIncomePeriod,
   type IncomeLine,
@@ -41,6 +43,25 @@ describe("기간 이동", () => {
     expect(shiftPeriod("2026-03-31", "month", -1)).toBe("2026-02-28");
     expect(shiftPeriod("2024-02-29", "year", 1)).toBe("2025-02-28");
     expect(shiftPeriod("2026-11-02", "year", -1)).toBe("2025-11-02");
+  });
+
+  it("고른 일·월·해만 결제일 범위로 만든다", () => {
+    expect(incomeFetchRange("day", "2026-03-02", "2026-12-02")).toEqual({ from: "2026-03-02", to: "2026-03-02" });
+    expect(incomeFetchRange("month", "2026-03-20", "2026-12-02")).toEqual({ from: "2026-03-01", to: "2026-03-31" });
+    expect(incomeFetchRange("month", "2024-02-10", "2026-12-02")).toEqual({ from: "2024-02-01", to: "2024-02-29" });
+    expect(incomeFetchRange("month", "2026-12-02", "2026-12-02")).toEqual({ from: "2026-12-01", to: "2026-12-02" });
+    expect(incomeFetchRange("year", "2025-06-01", "2026-12-02")).toEqual({ from: "2025-01-01", to: "2025-12-31" });
+    expect(incomeFetchRange("year", "2026-12-02", "2026-12-02")).toEqual({ from: "2026-01-01", to: "2026-12-02" });
+    expect(incomeFetchRange("day", "2026-13-40", "2026-12-02")).toBeNull();
+  });
+
+  it("하루부터 한 해까지, 오늘을 넘기지 않는 범위만 받는다", () => {
+    const today = "2026-12-02";
+    expect(isIncomeFetchRange(incomeFetchRange("year", "2024-02-01", today)!, today)).toBe(true);
+    expect(isIncomeFetchRange({ from: "2026-12-03", to: "2026-12-03" }, today)).toBe(false);
+    expect(isIncomeFetchRange({ from: "2026-03-10", to: "2026-03-01" }, today)).toBe(false);
+    expect(isIncomeFetchRange({ from: "2024-01-01", to: "2026-01-01" }, today)).toBe(false);
+    expect(isIncomeFetchRange({ from: "2026-02-31", to: "2026-02-31" }, today)).toBe(false);
   });
 
   it("오늘이 속한 기간보다 앞으로는 가지 않는다", () => {

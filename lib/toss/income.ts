@@ -42,12 +42,22 @@ function calendarDate(value: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-/** 배당·이자 또는 입금 페이지 경로. 커서는 응답 값을 그대로 싣는다. */
-export function tossIncomePath(cursor: string | null, transactionTypes = "DIVIDEND,INTEREST"): string {
+export type TossIncomeRange = { from: string; to: string };
+
+/** 배당·이자 또는 입금 페이지 경로. 기간은 결제일 기준이고, 커서는 응답 값을 그대로 싣는다. */
+export function tossIncomePath(
+  cursor: string | null,
+  transactionTypes = "DIVIDEND,INTEREST",
+  range?: TossIncomeRange | null,
+): string {
   const query = new URLSearchParams({
     transactionTypes,
     limit: String(TOSS_INCOME_PAGE_LIMIT),
   });
+  if (range) {
+    query.set("from", range.from);
+    query.set("to", range.to);
+  }
   if (cursor) query.set("cursor", cursor);
   return `/api/v1/transactions?${query.toString()}`;
 }

@@ -7,6 +7,7 @@ import {
   allIncomeTotals,
   bucketDate,
   canShiftForward,
+  incomeFetchRange,
   incomeAmount,
   incomeAmountKrw,
   incomeCurrency,
@@ -165,6 +166,10 @@ export function ReturnIncomeForm({
   const typedAmount = Number(amount.replace(/,/g, "").replace(/−/g, "-").trim());
   const preview = currency === "USD" && Number.isFinite(typedAmount) ? incomeMoney(typedAmount, "USD", usdKrw) : null;
   const canNext = canShiftForward(focusDate, grain, today);
+  const fetchRange = useMemo(
+    () => incomeFetchRange(grain, focusDate, today) ?? { from: today, to: today },
+    [grain, focusDate, today],
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -301,7 +306,7 @@ export function ReturnIncomeForm({
         </div>
       </div>
       <p className="mt-1 text-[13px] leading-5 text-[#8b95a1]">
-        받은 날을 기준으로 일별·월별·년도별 합을 봅니다. 발생한 날짜의 수익률에 더합니다. 자동은 토스에서 국내·미국 배당과 이자, 국채 만기 차익을 가져오고, 달러는 결제일 환율로 원화로 바꿉니다. 판매 수익은 추가에서 번 금액을 넣으며, 손실이면 −를 붙입니다.
+        받은 날을 기준으로 일별·월별·년도별 합을 봅니다. 발생한 날짜의 수익률에 더합니다. 자동은 위에 고른 기간의 토스 배당과 이자, 국채 만기 차익을 가져오고, 달러는 결제일 환율로 원화로 바꿉니다. 판매 수익은 추가에서 번 금액을 넣으며, 손실이면 −를 붙입니다.
       </p>
 
       <div className="mt-4 grid grid-cols-3 rounded-2xl bg-[#f2f4f6] p-1" role="tablist" aria-label="수익 기간">
@@ -470,6 +475,8 @@ export function ReturnIncomeForm({
 
       <TossIncome
         open={autoOpen}
+        range={fetchRange}
+        periodLabel={view.label}
         existing={incomes.map((income) => ({
           date: income.date,
           kind: income.kind,

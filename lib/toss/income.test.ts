@@ -276,6 +276,11 @@ describe("토스 배당·이자", () => {
     expect(query.get("transactionTypes")).toBe("DIVIDEND,INTEREST");
     expect(query.get("limit")).toBe("100");
     expect(query.get("cursor")).toBe("abc");
+    expect(query.get("from")).toBeNull();
     expect(tossIncomePath(null)).not.toContain("cursor=");
+    const ranged = new URLSearchParams(tossIncomePath(null, "DEPOSIT", { from: "2026-03-01", to: "2026-03-31" }).split("?")[1]);
+    expect(ranged.get("transactionTypes")).toBe("DEPOSIT");
+    expect(ranged.get("from")).toBe("2026-03-01");
+    expect(ranged.get("to")).toBe("2026-03-31");
   });
 });

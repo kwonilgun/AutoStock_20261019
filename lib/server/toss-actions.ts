@@ -1,11 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isIncomeFetchRange } from "@/lib/engine/income-period";
+import { seoulDay } from "@/lib/format";
 import { SecretBoxError } from "@/lib/server/secret-box";
 import { getCurrentUser } from "@/lib/server/session";
 import { forgetTossSession, loadTossHoldings, loadTossIncomes } from "@/lib/server/toss";
 import { cleanTossKey, deleteTossCredentials, saveTossCredentials, type TossKeyMask } from "@/lib/server/toss-keys";
-import type { TossCashIncome } from "@/lib/toss/income";
+import type { TossCashIncome, TossIncomeRange } from "@/lib/toss/income";
 import type { TossHolding } from "@/lib/toss/parse";
 
 export type TossKeyActionResult = {
@@ -71,9 +73,12 @@ export type TossIncomeFetch =
   | { status: "empty" }
   | { status: "unavailable"; message: string };
 
-/** 수익 자동 버튼을 눌렀을 때만 토스 배당과 이자를 읽는다. 키와 계좌번호는 반환하지 않는다. */
-export async function loadTossIncomesForImport(): Promise<TossIncomeFetch> {
-  const result = await loadTossIncomes();
+/** 수익 자동 버튼을 눌렀을 때만, 화면에 고른 기간의 토스 배당과 이자를 읽는다. 키와 계좌번호는 반환하지 않는다. */
+export async function loadTossIncomesForImport(range: TossIncomeRange): Promise<TossIncomeFetch> {
+  if (!isIncomeFetchRange(range, seoulDay())) {
+    return { status: "unavailable", message: "가져올 기간을 다시 선택해 주세요." };
+  }
+  const result = await loadTossIncomes(range);
   if (result.status === "ready") {
     return result.items.length === 0 ? { status: "empty" } : { status: "ready", items: result.items, truncated: result.truncated };
   }

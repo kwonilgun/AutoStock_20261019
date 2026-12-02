@@ -78,6 +78,16 @@ function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
+function calendarParts(date: string): { year: number; month: number; day: number } | null {
+  const parsed = parseDate(date);
+  if (!parsed) return null;
+  const check = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
+  if (check.getUTCFullYear() !== parsed.year || check.getUTCMonth() !== parsed.month - 1 || check.getUTCDate() !== parsed.day) {
+    return null;
+  }
+  return parsed;
+}
+
 /** 선택한 간격만큼 앞뒤 기간으로 옮긴다. 월·연도는 그달 말일을 넘기지 않는다. */
 export function shiftPeriod(date: string, grain: Grain, delta: number): string {
   const parsed = parseDate(date);
@@ -99,6 +109,36 @@ export function shiftPeriod(date: string, grain: Grain, delta: number): string {
 export function canShiftForward(date: string, grain: Grain, today: string): boolean {
   if (!DATE.test(date) || !DATE.test(today)) return false;
   return periodKey(date, grain) < periodKey(today, grain);
+}
+
+const MAX_FETCH_SPAN_MS = 366 * 24 * 60 * 60 * 1000;
+
+/** 화면에 고른 일·월·해의 결제일 범위. 진행 중인 기간은 오늘까지다. */
+export function incomeFetchRange(grain: Grain, date: string, today: string): { from: string; to: string } | null {
+  const focus = calendarParts(date);
+  if (!focus || !calendarParts(today)) return null;
+  if (grain === "day") {
+    const day = date > today ? today : date;
+    return { from: day, to: day };
+  }
+  const from = grain === "month" ? isoDate(focus.year, focus.month, 1) : isoDate(focus.year, 1, 1);
+  const end =
+    grain === "month"
+      ? isoDate(focus.year, focus.month, daysInMonth(focus.year, focus.month))
+      : isoDate(focus.year, 12, 31);
+  const to = end > today ? today : end;
+  if (from > to) return { from: today, to: today };
+  return { from, to };
+}
+
+/** 토스에 넘길 수 있는 기간인지 확인한다. 하루부터 한 해까지이고, 오늘은 넘기지 않는다. */
+export function isIncomeFetchRange(range: { from: string; to: string }, today: string): boolean {
+  const from = calendarParts(range.from);
+  const to = calendarParts(range.to);
+  if (!from || !to || !calendarParts(today)) return false;
+  if (range.from > range.to || range.to > today) return false;
+  const span = Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day);
+  return span >= 0 && span <= MAX_FETCH_SPAN_MS;
 }
 
 export function bucketDate(key: string, grain: Grain, today: string): string {

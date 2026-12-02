@@ -8,7 +8,7 @@ import { formatGroupedInput } from "@/lib/format";
 import { incomeImportKey, isImportedIncomeDate } from "@/lib/income-import";
 import { addTossIncomes } from "@/lib/server/actions";
 import { loadTossIncomesForImport, type TossIncomeFetch } from "@/lib/server/toss-actions";
-import type { TossCashIncome } from "@/lib/toss/income";
+import type { TossCashIncome, TossIncomeRange } from "@/lib/toss/income";
 
 type ExistingIncome = {
   date: string;
@@ -53,6 +53,8 @@ function previewRows(items: TossCashIncome[], existing: ExistingIncome[]): Previ
 
 export function TossIncome({
   open,
+  range,
+  periodLabel,
   existing,
   onClose,
   onSaved,
@@ -60,6 +62,8 @@ export function TossIncome({
   onCapture,
 }: {
   open: boolean;
+  range: TossIncomeRange;
+  periodLabel: string;
   existing: ExistingIncome[];
   onClose: () => void;
   onSaved: (message: string, focusDate?: string) => void;
@@ -91,10 +95,10 @@ export function TossIncome({
     setFallback(null);
     setTruncated(false);
     setReplace(false);
-    setBusy("토스에서 배당과 이자를 가져오는 중");
+    setBusy(`토스에서 ${periodLabel} 배당과 이자를 가져오는 중`);
     void (async () => {
       try {
-        const result = await loadTossIncomesForImport();
+        const result = await loadTossIncomesForImport(range);
         if (cancelled) return;
         if (result.status === "ready") {
           setRows(previewRows(result.items, existingRef.current));
@@ -111,7 +115,7 @@ export function TossIncome({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, range, periodLabel]);
 
   function close() {
     setRows(null);
@@ -224,7 +228,9 @@ export function TossIncome({
             </p>
           ) : null}
           {fallback.status === "empty" ? (
-            <p className="text-[14px] leading-6 text-[#4e5968]">토스 계좌에서 가져온 배당과 이자가 없습니다. 판매 수익은 직접 입력해 주세요.</p>
+            <p className="text-[14px] leading-6 text-[#4e5968]">
+              {periodLabel}에 토스 계좌에서 가져온 배당과 이자가 없습니다. 판매 수익은 직접 입력해 주세요.
+            </p>
           ) : null}
           {fallback.status === "unavailable" ? (
             <p className="text-[14px] leading-6 text-[#4e5968]">{fallback.message} 직접 입력할 수 있습니다.</p>
@@ -243,7 +249,7 @@ export function TossIncome({
       {rows ? (
         <div className="mt-4 flex flex-col gap-3">
           <p className="text-[13px] leading-5 text-[#4e5968]">
-            국내와 미국의 배당·이자입니다. 금액은 세금을 뺀 실수령액이고, 날짜는 결제일입니다. 달러는 그 거래에 적힌 환율로 원화로 바꿔 두므로 이후 환율이 바뀌어도 금액이 그대로입니다. 국내 주식이 입금으로 내려온 배당도 포함합니다. 국채가 만기되어 들어온 돈에서는 매수 금액을 뺀 차익만, 만기 환율의 원화 이자로 넣습니다. 배당이 아닌 입금은 체크를 빼 주세요. 이미 있는 기록은 빼 두었습니다. 판매 수익은 추가에서 번 금액을 직접 입력합니다.
+            {periodLabel}의 국내와 미국 배당·이자입니다. 금액은 세금을 뺀 실수령액이고, 날짜는 결제일입니다. 달러는 그 거래에 적힌 환율로 원화로 바꿔 두므로 이후 환율이 바뀌어도 금액이 그대로입니다. 국내 주식이 입금으로 내려온 배당도 포함합니다. 국채가 만기되어 들어온 돈에서는 매수 금액을 뺀 차익만, 만기 환율의 원화 이자로 넣습니다. 이 기간보다 먼저 산 국채는 매수 금액을 모르면 차익을 넣지 않습니다. 배당이 아닌 입금은 체크를 빼 주세요. 이미 있는 기록은 빼 두었습니다. 판매 수익은 추가에서 번 금액을 직접 입력합니다.
           </p>
           {truncated ? (
             <p className="text-[13px] leading-5 text-[#8b95a1]">배당과 이자가 많아 최근 내역만 가져왔습니다.</p>

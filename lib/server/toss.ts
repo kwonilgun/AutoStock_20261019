@@ -1,6 +1,13 @@
 import { getCurrentUser } from "@/lib/server/session";
 import { readTossCredentials } from "@/lib/server/toss-keys";
-import { bondMaturityIncomes, parseTossIncomePage, tossIncomePath, uniqueTossIncomes, type TossCashIncome } from "@/lib/toss/income";
+import {
+  bondMaturityIncomes,
+  parseTossIncomePage,
+  tossIncomePath,
+  uniqueTossIncomes,
+  type TossCashIncome,
+  type TossIncomeRange,
+} from "@/lib/toss/income";
 import { parseTossAccountSeq, parseTossHoldings, type TossHolding } from "@/lib/toss/parse";
 import { parseTossPrices, TOSS_PRICE_LIMIT, tossPricesPath, type TossPrice, type TossQuote } from "@/lib/toss/price";
 
@@ -114,15 +121,18 @@ async function openSession(userId: string, keys: { clientId: string; clientSecre
   return session;
 }
 
-async function readIncomePages(session: Session): Promise<{ items: TossCashIncome[]; truncated: boolean }> {
-  const dividends = await readIncomeType(session, "DIVIDEND,INTEREST");
-  const deposits = await readIncomeType(session, "DEPOSIT");
-  const buys = await readIncomeType(session, "BUY");
-  const matured = await readIncomeType(session, "SECURITIES_TRANSFER_OUT");
+async function readIncomePages(
+  session: Session,
+  range: TossIncomeRange,
+): Promise<{ items: TossCashIncome[]; truncated: boolean }> {
+  const dividends = await readIncomeType(session, "DIVIDEND,INTEREST", range);
+  const deposits = await readIncomeType(session, "DEPOSIT", range);
+  const buys = await readIncomeType(session, "BUY", range);
+  const matured = await readIncomeType(session, "SECURITIES_TRANSFER_OUT", range);
   const gains = bondMaturityIncomes([...deposits.rows, ...buys.rows, ...matured.rows]);
-  const items = uniqueTossIncomes([...dividends.items, ...deposits.items, ...gains]).sort((left, right) =>
-    right.date.localeCompare(left.date),
-  );
+  const items = uniqueTossIncomes([...dividends.items, ...deposits.items, ...gains])
+    .filter((item) => item.date >= range.from && item.date <= range.to)
+    .sort((left, right) => right.date.localeCompare(left.date));
   return { items, truncated: dividends.truncated || deposits.truncated || buys.truncated || matured.truncated };
 }
 
@@ -130,13 +140,14 @@ async function readIncomePages(session: Session): Promise<{ items: TossCashIncom
 async function readIncomeType(
   session: Session,
   transactionTypes: string,
+  range: TossIncomeRange,
 ): Promise<{ items: TossCashIncome[]; rows: unknown[]; truncated: boolean }> {
   const collected: TossCashIncome[] = [];
   const rows: unknown[] = [];
   let cursor: string | null = null;
   let truncated = false;
   for (let page = 0; page < INCOME_PAGE_CAP; page += 1) {
-    const payload = await tossFetch(tossIncomePath(cursor, transactionTypes), {
+    const payload = await tossFetch(tossIncomePath(cursor, transactionTypes, range), {
       headers: {
         Authorization: `Bearer ${session.token}`,
         Accept: "application/json",
@@ -260,8 +271,8 @@ export async function loadTossHoldings(): Promise<TossHoldingsResult> {
   }
 }
 
-/** 로그인한 회원의 키로 배당과 이자 실수령을 읽는다. 키와 계좌번호는 반환하지 않는다. */
-export async function loadTossIncomes(): Promise<TossIncomesResult> {
+/** 로그인한 회원의 키로 고른 결제일 범위의 배당과 이자 실수령을 읽는다. 키와 계좌번호는 반환하지 않는다. */
+export async function loadTossIncomes(range: TossIncomeRange): Promise<TossIncomesResult> {
   const user = await getCurrentUser();
   if (!user || user.role !== "user") return { status: "hidden" };
   const keys = await readTossCredentials(user.id);
@@ -270,12 +281,12 @@ export async function loadTossIncomes(): Promise<TossIncomesResult> {
   try {
     let session = await openSession(user.id, keys);
     try {
-      return { status: "ready", ...(await readIncomePages(session)) };
+      return { status: "ready", ...(await readIncomePages(session, range)) };
     } catch (error) {
       if (!(error instanceof TossHttpError) || error.status !== 401) throw error;
       forgetTossSession(user.id);
       session = await openSession(user.id, keys);
-      return { status: "ready", ...(await readIncomePages(session)) };
+      return { status: "ready", ...(await readIncomePages(session, range)) };
     }
   } catch (error) {
     if (error instanceof Error && error.message === "account") {
