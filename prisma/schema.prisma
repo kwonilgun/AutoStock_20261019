@@ -74,6 +74,7 @@ model User {
   sessions     Session[]
   llmKeys      UserLlmKey[]
   tossCredential UserTossCredential?
+  kisCredential  UserKisCredential?
   adviceCaches AdviceCache[]
   pickCache    PickCache?
   createdAt    DateTime    @default(now())
@@ -130,6 +131,21 @@ model UserTossCredential {
   clientIdLast4        String
   clientSecretLast4    String
   updatedAt            DateTime @updatedAt
+}
+
+/// 회원이 설정에 넣은 한국투자증권 Open API 키와 계좌. 평문은 저장하지 않는다.
+model UserKisCredential {
+  userId           String   @id
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appKeyCipher     String
+  appSecretCipher  String
+  accountCipher    String
+  productCipher    String
+  appKeyLast4      String
+  appSecretLast4   String
+  accountLast4     String
+  productCode      String
+  updatedAt        DateTime @updatedAt
 }
 
 /// 회원이 직접 넣은 상용 모델 키. 평문은 저장하지 않는다.
