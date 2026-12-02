@@ -52,7 +52,7 @@ export async function refreshQuotesAndFx(): Promise<ActionResult> {
   }
 }
 
-/** 토스·한국투자증권 보유가 있으면 수량과 1주 평균금액을 맞춘다. 키 없음과 빈 계좌는 알리지 않고, 연결 실패만 이유를 남긴다. */
+/** 토스·한국투자증권·KB증권 보유가 있으면 수량과 1주 평균금액을 맞춘다. 키 없음과 빈 계좌는 알리지 않고, 연결 실패만 이유를 남긴다. */
 async function syncBrokerHoldings(): Promise<string | null> {
   const result = await loadBrokerHoldings();
   if (result.status === "unconfigured" || result.status === "hidden") return null;

@@ -4,6 +4,7 @@ import { DeleteAccountRow } from "@/components/settings/DeleteAccountForm";
 import { ModelEngineForm } from "@/components/settings/ModelEngineForm";
 import { PasswordSettingRow } from "@/components/settings/SettingsPasswordForm";
 import { TelegramAlert } from "@/components/settings/TelegramAlert";
+import { KbKeyForm } from "@/components/settings/KbKeyForm";
 import { KisKeyForm } from "@/components/settings/KisKeyForm";
 import { TossKeyForm } from "@/components/settings/TossKeyForm";
 import type { PickPrefs } from "@/lib/engine/pick-prefs";
@@ -11,6 +12,7 @@ import type { PickPlanWeeks } from "@/lib/engine/pick-schedule";
 import type { PickEngine } from "@/lib/pick-engine";
 import { getCurrentUser } from "@/lib/server/session";
 import { readTelegramLink } from "@/lib/server/telegram-actions";
+import { readKbKeyMask } from "@/lib/server/kb-keys";
 import { readKisKeyMask } from "@/lib/server/kis-keys";
 import { readTossKeyMask } from "@/lib/server/toss-keys";
 
@@ -33,6 +35,7 @@ export async function AccountSettings({
   const telegram = user?.role === "user" ? await readTelegramLink(user.id) : null;
   const toss = user?.role === "user" ? await readTossKeyMask(user.id) : null;
   const kis = user?.role === "user" ? await readKisKeyMask(user.id) : null;
+  const kb = user?.role === "user" ? await readKbKeyMask(user.id) : null;
 
   return (
     <>
@@ -56,6 +59,7 @@ export async function AccountSettings({
 
       {user?.role === "user" ? <TossKeyForm saved={toss} /> : null}
       {user?.role === "user" ? <KisKeyForm saved={kis} /> : null}
+      {user?.role === "user" ? <KbKeyForm saved={kb} /> : null}
 
       {pickEngine && weightEngine ? (
         <ModelEngineForm pickEngine={pickEngine} weightEngine={weightEngine} sparkModel={sparkModel ?? null} />

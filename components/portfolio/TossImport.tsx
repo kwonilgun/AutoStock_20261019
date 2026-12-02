@@ -13,7 +13,7 @@ import { loadBrokerHoldingsForImport, type BrokerImportFetch } from "@/lib/serve
 import { tossPreviewRows } from "@/lib/toss/import";
 
 const LEAD =
-  "저장한 증권사에서 읽은 종목입니다. 토스와 한국투자증권에 같은 종목이 있으면 수량을 합칩니다. 새 종목은 추가하고, 수량이나 1주 평균금액이 다른 종목만 바꿉니다. 같은 값은 그대로 둡니다. 현금과 펀드는 바꾸지 않습니다. 현재가는 저장하지 않습니다.";
+  "저장한 증권사에서 읽은 종목입니다. 토스, 한국투자증권, KB증권에 같은 종목이 있으면 수량을 합칩니다. 새 종목은 추가하고, 수량이나 1주 평균금액이 다른 종목만 바꿉니다. 같은 값은 그대로 둡니다. 현금과 펀드는 바꾸지 않습니다. 현재가는 저장하지 않습니다.";
 
 function previewRows(items: Extract<BrokerImportFetch, { status: "ready" }>["items"], held: HeldPosition[]): PreviewRow[] {
   return tossPreviewRows(items, held).map((row) => ({
@@ -143,7 +143,7 @@ export function TossImport({
               <Link href="/settings" className="font-semibold text-[#3182f6]">
                 설정
               </Link>
-              에 토스증권 또는 한국투자증권 키가 없습니다. 키를 저장하면 다음에 자동으로 가져옵니다. 지금은 직접 입력할 수 있습니다.
+              에 토스증권, 한국투자증권 또는 KB증권 키가 없습니다. 키를 저장하면 다음에 자동으로 가져옵니다. 지금은 직접 입력할 수 있습니다.
             </p>
           ) : null}
           {fallback.status === "empty" ? (

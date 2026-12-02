@@ -75,6 +75,7 @@ model User {
   llmKeys      UserLlmKey[]
   tossCredential UserTossCredential?
   kisCredential  UserKisCredential?
+  kbCredential   UserKbCredential?
   adviceCaches AdviceCache[]
   pickCache    PickCache?
   createdAt    DateTime    @default(now())
@@ -146,6 +147,17 @@ model UserKisCredential {
   accountLast4     String
   productCode      String
   updatedAt        DateTime @updatedAt
+}
+
+/// 회원이 설정에 넣은 KB증권 Open API 키. 평문은 저장하지 않는다. 키는 신청한 계좌에 묶인다.
+model UserKbCredential {
+  userId          String   @id
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appKeyCipher    String
+  appSecretCipher String
+  appKeyLast4     String
+  appSecretLast4  String
+  updatedAt       DateTime @updatedAt
 }
 
 /// 회원이 직접 넣은 상용 모델 키. 평문은 저장하지 않는다.

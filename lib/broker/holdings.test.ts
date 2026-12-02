@@ -24,6 +24,17 @@ describe("증권사 보유 합치기", () => {
     expect(combineBrokerResults([{ status: "unconfigured" }, { status: "unconfigured" }])).toEqual({ status: "unconfigured" });
   });
 
+  it("세 곳 중 키가 없는 곳은 빼고 나머지를 합친다", () => {
+    const result = combineBrokerResults([
+      source({ items: [holding({ quantity: 10, averagePurchasePrice: 60000 })] }),
+      { status: "unconfigured" },
+      source({ items: [holding({ quantity: 10, averagePurchasePrice: 80000, lastPrice: 81000 })] }),
+    ]);
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.items[0]).toMatchObject({ quantity: 20, averagePurchasePrice: 70000, lastPrice: 81000 });
+  });
+
   it("한 곳만 있으면 그 보유만 쓴다", () => {
     const result = combineBrokerResults([source(), { status: "unconfigured" }]);
     expect(result).toEqual({ status: "ready", items: [holding()], notices: [] });
