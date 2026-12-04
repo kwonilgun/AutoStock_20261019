@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { normalizeTicker } from "@/lib/engine/classify";
+import type { SecurityMatch } from "@/lib/quotes/parse";
+import { suggestSecurities } from "@/lib/server/actions";
 import {
   acknowledgeDesignatedBuy,
   lookupDesignatedBuy,
@@ -59,7 +62,57 @@ export function DesignatedBuy({ desk }: { desk: DesignatedDesk }) {
   const [detail, setDetail] = useState<DesignatedOrderView | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
+  const [codeActive, setCodeActive] = useState(false);
+  const [picked, setPicked] = useState<SecurityMatch | null>(null);
+  const [suggestions, setSuggestions] = useState<SecurityMatch[]>([]);
+  const [suggestStatus, setSuggestStatus] = useState<"idle" | "loading" | "done">("idle");
   const [pending, start] = useTransition();
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listId = "trade-code-suggestions";
+  const pickedNow = picked != null && normalizeTicker(picked.code) === normalizeTicker(code);
+
+  useEffect(() => {
+    if (picked && normalizeTicker(picked.code) !== normalizeTicker(code)) setPicked(null);
+  }, [code, picked]);
+
+  useEffect(() => {
+    if (!codeActive) return;
+    const text = code.trim();
+    if (text.length < 2 || pickedNow) {
+      setSuggestions([]);
+      setSuggestStatus("idle");
+      return;
+    }
+    setSuggestions([]);
+    setSuggestStatus("loading");
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      suggestSecurities(text)
+        .then((rows) => {
+          if (cancelled) return;
+          setSuggestions(rows);
+          setSuggestStatus("done");
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSuggestions([]);
+          setSuggestStatus("done");
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [code, codeActive, pickedNow]);
+
+  function chooseCode(match: SecurityMatch) {
+    setPicked(match);
+    setSuggestions([]);
+    setSuggestStatus("idle");
+    setCode(match.code);
+  }
+
+  const showCodeList = codeActive && !pickedNow && (suggestStatus === "loading" || suggestStatus === "done");
 
   useEffect(() => {
     setOrders(desk.orders);
@@ -88,10 +141,61 @@ export function DesignatedBuy({ desk }: { desk: DesignatedDesk }) {
           </Link>
         ) : null}
         <div className="mt-4 grid grid-cols-2 gap-3">
-          <label className="col-span-2 flex flex-col gap-1.5">
-            <span className="text-[13px] font-semibold text-[#4e5968]">종목코드</span>
-            <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="005930" autoComplete="off" className={fieldClass} />
-          </label>
+          <div className="col-span-2 grid gap-1.5">
+            <label className="grid gap-1.5" htmlFor="trade-code">
+              <span className="text-[13px] font-semibold text-[#4e5968]">종목명</span>
+              <input
+                id="trade-code"
+                value={picked && pickedNow ? picked.name : code}
+                onChange={(event) => {
+                  setPicked(null);
+                  setCode(event.target.value);
+                }}
+                onFocus={() => {
+                  if (hideTimer.current) clearTimeout(hideTimer.current);
+                  setCodeActive(true);
+                }}
+                onBlur={() => {
+                  hideTimer.current = setTimeout(() => setCodeActive(false), 200);
+                }}
+                placeholder="종목명 또는 코드"
+                autoComplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={showCodeList}
+                aria-controls={listId}
+                className={fieldClass}
+              />
+            </label>
+            {picked && pickedNow ? <p className="px-1 text-[12px] font-medium text-[#8b95a1]">{picked.code}</p> : null}
+            {showCodeList ? (
+              <div id={listId} className="overflow-hidden rounded-2xl border border-[#e5e8eb] bg-white">
+                {suggestStatus === "loading" ? <p className="px-4 py-3 text-[14px] text-[#8b95a1]">찾는 중</p> : null}
+                {suggestStatus === "done" && suggestions.length === 0 ? (
+                  <p className="px-4 py-3 text-[14px] text-[#8b95a1]">해당하는 종목이 없습니다.</p>
+                ) : null}
+                {suggestions.length > 0 ? (
+                  <ul className="max-h-60 overflow-y-auto">
+                    {suggestions.map((match) => (
+                      <li key={match.code}>
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#f2f4f6]"
+                          onPointerDown={(event) => {
+                            event.preventDefault();
+                            chooseCode(match);
+                          }}
+                        >
+                          <span className="min-w-0 truncate text-[15px] font-semibold text-[#191f28]">{match.name}</span>
+                          <span className="shrink-0 text-[13px] font-medium text-[#8b95a1]">{match.code}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <label className="flex flex-col gap-1.5">
             <span className="text-[13px] font-semibold text-[#4e5968]">종목 유형</span>
             <select value={instrument} onChange={(event) => setInstrument(event.target.value)} className={fieldClass}>
