@@ -74,6 +74,7 @@ model User {
   sessions     Session[]
   llmKeys      UserLlmKey[]
   tossCredential UserTossCredential?
+  designatedOrders DesignatedOrder[]
   kisCredential  UserKisCredential?
   kbCredential   UserKbCredential?
   adviceCaches AdviceCache[]
@@ -132,6 +133,28 @@ model UserTossCredential {
   clientIdLast4        String
   clientSecretLast4    String
   updatedAt            DateTime @updatedAt
+}
+
+/// 현재가 기준 지정가 매수 기록. 실제 주문은 한 번만 보내고, 결과가 불확실하면 다시 보내지 않는다.
+model DesignatedOrder {
+  id             String   @id
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code           String
+  name           String
+  quantity       Int
+  mode           String
+  percent        String
+  referencePrice String
+  limitPrice     Int
+  amount         Int
+  state          String
+  detail         String
+  orderId        String   @default("")
+  result         String   @default("{}")
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 /// 회원이 설정에 넣은 한국투자증권 Open API 키와 계좌. 평문은 저장하지 않는다.
