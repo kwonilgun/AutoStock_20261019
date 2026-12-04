@@ -253,9 +253,23 @@ export function describeDesignated(plan: DesignatedPlan): string {
 
 export type MarketView = { label: string; open: boolean; today: string; previous: string };
 
+const QUOTE_OFFSET = /(?:[zZ]|[+-]\d{2}:?\d{2})$/;
+const CLOCK_SKEW_SECONDS = 30;
+
+function epochMillis(value: number): number | null {
+  if (value > 1e12 && value < 1e14) return value;
+  if (value > 1e9 && value < 1e11) return value * 1000;
+  return null;
+}
+
 function moment(value: unknown): number | null {
-  if (typeof value !== "string" || !/(?:[zZ]|[+-]\d{2}:\d{2})$/.test(value)) return null;
-  const parsed = Date.parse(value);
+  if (typeof value === "number" && Number.isFinite(value)) return epochMillis(value);
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (/^\d{10,13}$/.test(text)) return epochMillis(Number(text));
+  const normalized = text.replace(" ", "T").replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  if (!QUOTE_OFFSET.test(normalized)) return null;
+  const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -330,19 +344,34 @@ export function stockName(info: unknown, code: string): string {
   return text || code;
 }
 
-export function freshLastPrice(items: unknown, code: string, now: Date): string {
+function lastPriceRow(items: unknown, code: string): { timestamp?: unknown; lastPrice?: unknown } {
   if (!Array.isArray(items)) fail("현재가 응답이 올바르지 않습니다.");
   const selected = items.filter((item) => item && typeof item === "object" && String((item as { symbol?: unknown }).symbol ?? "").trim() === code);
   if (selected.length !== 1) fail("현재가 응답의 종목코드가 다릅니다.");
-  const row = selected[0] as { timestamp?: unknown; lastPrice?: unknown };
-  const stamp = typeof row.timestamp === "string" ? row.timestamp : "";
-  const quoted = moment(stamp);
-  if (quoted == null) fail("최근 2분 이내 현재가 시각을 확인할 수 없어 주문하지 않습니다.");
-  const age = (now.getTime() - quoted) / 1000;
-  if (!(age >= 0 && age <= 120)) fail("최근 2분 이내 현재가 시각을 확인할 수 없어 주문하지 않습니다.");
+  return selected[0] as { timestamp?: unknown; lastPrice?: unknown };
+}
+
+function priceText(row: { lastPrice?: unknown }): string {
   const text = typeof row.lastPrice === "number" && Number.isFinite(row.lastPrice) ? String(row.lastPrice) : typeof row.lastPrice === "string" ? row.lastPrice.trim() : "";
   if (parseScaled(text) == null) fail("가격 데이터가 없거나 올바르지 않습니다.");
   return formatScaled(parseScaled(text) as bigint);
+}
+
+/** 조회용 현재가. 체결 시각이 2분을 지나도 마지막 가격을 돌려준다. */
+export function referenceLastPrice(items: unknown, code: string, now: Date): { price: string; tradedAt: number | null } {
+  const row = lastPriceRow(items, code);
+  const quoted = moment(row.timestamp);
+  if (quoted != null && (now.getTime() - quoted) / 1000 < -CLOCK_SKEW_SECONDS) fail("현재가 시각이 올바르지 않습니다.");
+  return { price: priceText(row), tradedAt: quoted };
+}
+
+export function freshLastPrice(items: unknown, code: string, now: Date): string {
+  const row = lastPriceRow(items, code);
+  const quoted = moment(row.timestamp);
+  if (quoted == null) fail("최근 2분 이내 현재가 시각을 확인할 수 없어 주문하지 않습니다.");
+  const age = (now.getTime() - quoted) / 1000;
+  if (!(age >= -CLOCK_SKEW_SECONDS && age <= 120)) fail("최근 2분 이내 현재가 시각을 확인할 수 없어 주문하지 않습니다.");
+  return priceText(row);
 }
 
 export function priceBand(body: unknown): { lower: number; upper: number } {

@@ -32,6 +32,7 @@ type Quote = {
   name: string;
   instrument: string;
   price: string;
+  tradedAt: string | null;
   lower: number;
   upper: number;
 };
@@ -223,7 +224,7 @@ export function DesignatedBuy({ desk }: { desk: DesignatedDesk }) {
           </label>
         </div>
         <p className="mt-3 text-[13px] leading-5 text-[#8b95a1]">
-          {quote ? `${quote.name} · 현재가 ${formatTradeWon(quote.price)} · 하한가 ${quote.lower.toLocaleString("ko-KR")}원 · 상한가 ${quote.upper.toLocaleString("ko-KR")}원` : "현재가 조회는 참고입니다. 주문 가격은 매수 실행 시점의 현재가로 다시 계산합니다."}
+          {quote ? `${quote.name} · 현재가 ${formatTradeWon(quote.price)} · 체결 ${quote.tradedAt ?? "시각 없음"} · 하한가 ${quote.lower.toLocaleString("ko-KR")}원 · 상한가 ${quote.upper.toLocaleString("ko-KR")}원` : "현재가 조회는 참고입니다. 체결 시각이 2분을 지나도 가격은 보여 줍니다. 주문은 최근 2분 이내 체결이 있을 때만 계산합니다."}
         </p>
         {preview ? <p className="mt-2 text-[13px] leading-5 text-[#4e5968]">{preview}</p> : null}
         <p className="mt-2 text-[13px] leading-5 text-[#8b95a1]">

@@ -12,6 +12,7 @@ import {
   formatTradeStamp,
   freshLastPrice,
   isInstrument,
+  referenceLastPrice,
   parsePercentHundredths,
   priceBand,
   readCode,
@@ -33,6 +34,7 @@ export type DesignatedQuote = {
   name: string;
   instrument: Instrument;
   price: string;
+  tradedAt: string | null;
   lower: number;
   upper: number;
   market: string;
@@ -136,20 +138,17 @@ function marketLine(market: MarketView): string {
   return `${market.label} · 직전 영업일 ${market.previous}`;
 }
 
-async function loadSymbol(userId: string, code: string, instrument: Instrument, now: Date) {
+async function loadSymbol(userId: string, code: string, instrument: Instrument, now: Date, reference = false) {
   try {
     const market = describeMarket(await tossGet(userId, "/api/v1/market-calendar/KR"), now);
     const stocks = await tossGet(userId, `/api/v1/stocks?symbols=${encodeURIComponent(code)}`);
     if (!Array.isArray(stocks) || stocks.length === 0) throw new TradeError("종목정보를 찾지 못했습니다.");
     const reason = stockOrderError(stocks[0], code, instrument);
     if (reason) throw new TradeError(reason);
-    const price = freshLastPrice(
-      await tossGet(userId, `/api/v1/prices?symbols=${encodeURIComponent(code)}`),
-      code,
-      now,
-    );
+    const prices = await tossGet(userId, `/api/v1/prices?symbols=${encodeURIComponent(code)}`);
+    const price = reference ? referenceLastPrice(prices, code, now) : { price: freshLastPrice(prices, code, now), tradedAt: null };
     const band = priceBand(await tossGet(userId, `/api/v1/price-limits?symbol=${encodeURIComponent(code)}`));
-    return { market, name: stockName(stocks[0], code), price, ...band };
+    return { market, name: stockName(stocks[0], code), price: price.price, tradedAt: price.tradedAt, ...band };
   } catch (error) {
     if (error instanceof TradeError) throw error;
     throw new TradeError(tossMessage(error));
@@ -247,12 +246,14 @@ export async function quoteDesignated(code: string, instrument: string): Promise
   return lock(userId, async () => {
     const symbol = readCode(code);
     if (!isInstrument(instrument)) throw new TradeError("종목 유형은 주식, ETF, ETN 중에서 선택해 주세요.");
-    const loaded = await loadSymbol(userId, symbol, instrument, new Date());
+    const now = new Date();
+    const loaded = await loadSymbol(userId, symbol, instrument, now, true);
     return {
       code: symbol,
       name: loaded.name,
       instrument,
       price: loaded.price,
+      tradedAt: loaded.tradedAt == null ? null : formatTradeStamp(new Date(loaded.tradedAt)),
       lower: loaded.lower,
       upper: loaded.upper,
       market: marketLine(loaded.market),

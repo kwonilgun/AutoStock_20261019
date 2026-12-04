@@ -5,6 +5,7 @@ import {
   describeMarket,
   designatedOrder,
   freshLastPrice,
+  referenceLastPrice,
   stockOrderError,
   withinOrderHours,
 } from "./designated";
@@ -79,9 +80,18 @@ describe("종목과 현재가", () => {
     expect(stockOrderError({ ...active, koreanMarketDetail: { liquidationTrading: true } }, "005930", "stock")).toBe("정리매매 종목이어서 주문하지 않습니다.");
   });
 
-  it("2분이 지난 현재가는 거절한다", () => {
+  it("2분이 지난 현재가는 주문에서만 거절한다", () => {
     const now = new Date("2026-12-04T01:00:00.000Z");
     expect(freshLastPrice([{ symbol: "005930", timestamp: "2026-12-04T09:59:30+09:00", lastPrice: "70500" }], "005930", now)).toBe("70500");
+    expect(freshLastPrice([{ symbol: "005930", timestamp: "2026-12-04T10:00:20+09:00", lastPrice: "70500" }], "005930", now)).toBe("70500");
     expect(() => freshLastPrice([{ symbol: "005930", timestamp: "2026-12-04T09:57:00+09:00", lastPrice: "70500" }], "005930", now)).toThrow(/2분/);
+    expect(referenceLastPrice([{ symbol: "005930", timestamp: "2026-12-04T09:00:00+0900", lastPrice: "70500" }], "005930", now)).toEqual({
+      price: "70500",
+      tradedAt: Date.parse("2026-12-04T09:00:00+09:00"),
+    });
+    expect(referenceLastPrice([{ symbol: "005930", timestamp: null, lastPrice: "70500" }], "005930", now)).toEqual({
+      price: "70500",
+      tradedAt: null,
+    });
   });
 });
