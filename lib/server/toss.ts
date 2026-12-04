@@ -27,7 +27,7 @@ export type TossIncomesResult =
 
 const INCOME_PAGE_CAP = 30;
 
-class TossHttpError extends Error {
+export class TossHttpError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
@@ -36,7 +36,9 @@ class TossHttpError extends Error {
   }
 }
 
-type Session = { token: string; expiresAt: number; accountSeq: number };
+export type TossSession = { token: string; expiresAt: number; accountSeq: number };
+
+type Session = TossSession;
 
 const sessions = new Map<string, Session>();
 
@@ -297,4 +299,65 @@ export async function loadTossIncomes(range: TossIncomeRange): Promise<TossIncom
     }
     return { status: "error", message: messageFor(error, "income") };
   }
+}
+
+export type TossSessionOpen =
+  | { ok: true; session: TossSession }
+  | { ok: false; message: string };
+
+/** 회원 키로 토스 세션을 연다. 키 값은 반환하지 않는다. */
+export async function openTossSession(userId: string): Promise<TossSessionOpen> {
+  const keys = await readTossCredentials(userId);
+  if (keys === "corrupt") {
+    return { ok: false, message: "저장된 토스 키를 읽지 못했습니다. 설정에서 다시 저장해 주세요." };
+  }
+  if (!keys) {
+    return { ok: false, message: "설정에 토스증권 키를 저장해 주세요. 조건 확인만 모드도 실제 시세를 조회합니다." };
+  }
+  try {
+    return { ok: true, session: await openSession(userId, keys) };
+  } catch (error) {
+    if (error instanceof Error && error.message === "account") {
+      return { ok: false, message: "종합매매 계좌를 찾지 못했습니다." };
+    }
+    if (error instanceof Error && error.message === "token") {
+      return { ok: false, message: "토스증권 API 키를 확인해 주세요." };
+    }
+    if (error instanceof TossHttpError && error.status === 403) {
+      return { ok: false, message: "이 서버 IP가 토스증권 허용 목록에 없습니다." };
+    }
+    return { ok: false, message: "토스증권에 연결하지 못했습니다." };
+  }
+}
+
+export async function refreshTossSession(userId: string): Promise<TossSession> {
+  forgetTossSession(userId);
+  const keys = await readTossCredentials(userId);
+  if (!keys || keys === "corrupt") throw new Error("token");
+  return openSession(userId, keys);
+}
+
+/** 열린 세션으로 토스 API를 호출한다. 반환은 응답 JSON 전체다. 전송 직전 검사는 fetch 바로 앞에서 실행한다. */
+export async function tossExchange(
+  session: TossSession,
+  path: string,
+  options: {
+    method?: "GET" | "POST";
+    body?: unknown;
+    account?: boolean;
+    beforeSend?: () => void;
+  } = {},
+): Promise<unknown> {
+  options.beforeSend?.();
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${session.token}`,
+    Accept: "application/json",
+  };
+  if (options.account) headers["X-Tossinvest-Account"] = String(session.accountSeq);
+  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  return tossFetch(path, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
 }
